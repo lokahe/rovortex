@@ -78,14 +78,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/config/restart", post(config::restart_container))
         .route("/api/admin/jobs", get(jobs::list_jobs))
-        .route(
-            "/api/admin/jobs/{name}/enabled",
-            put(jobs::set_enabled),
-        )
-        .route(
-            "/api/admin/jobs/{name}/interval",
-            put(jobs::set_interval),
-        )
+        .route("/api/admin/jobs/{name}/enabled", put(jobs::set_enabled))
+        .route("/api/admin/jobs/{name}/interval", put(jobs::set_interval))
         .route("/api/admin/jobs/{name}/param", put(jobs::set_param))
         .route("/api/admin/jobs/{name}/run", post(jobs::run_now))
         .layer(middleware::from_fn_with_state(

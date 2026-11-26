@@ -28,7 +28,7 @@ base64 = "0.22"
 sha2 = "0.10"
 
 # ---- 通用 ----
-uuid = { version = "1", features = ["v7", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 async-trait = "0.1"

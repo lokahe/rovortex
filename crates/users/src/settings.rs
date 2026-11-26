@@ -70,7 +70,10 @@ impl AppSettings {
     /// 写穿：落库成功才更新缓存。失败返回错误（缓存保持旧值，与磁盘一致）。
     pub async fn set(&self, key: &str, value: &str) -> Result<(), SettingsError> {
         self.store.put(key, value).await?;
-        self.cache.write().await.insert(key.to_string(), value.to_string());
+        self.cache
+            .write()
+            .await
+            .insert(key.to_string(), value.to_string());
         Ok(())
     }
 

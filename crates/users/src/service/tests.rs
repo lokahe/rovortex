@@ -269,10 +269,7 @@ impl UserRepository for TestRepository {
         let mut email_index = self.email_index.lock().unwrap();
         let doomed: Vec<Uuid> = store
             .values()
-            .filter(|u| {
-                u.status == 2
-                    && u.deleted_at.is_some_and(|d| d < cutoff)
-            })
+            .filter(|u| u.status == 2 && u.deleted_at.is_some_and(|d| d < cutoff))
             .map(|u| u.id)
             .collect();
         for id in &doomed {
@@ -354,10 +351,7 @@ impl EmailVerificationRepository for TestVerificationRepository {
         }
     }
 
-    async fn purge_stale_before(
-        &self,
-        cutoff: chrono::DateTime<Utc>,
-    ) -> Result<u64, UserError> {
+    async fn purge_stale_before(&self, cutoff: chrono::DateTime<Utc>) -> Result<u64, UserError> {
         let mut tokens = self.tokens.lock().unwrap();
         let before = tokens.len();
         // 内存桩没有 consumed_at 时间戳：消费行按立即过期处理（end=cutoff 即可清除），
@@ -467,10 +461,7 @@ impl RefreshTokenRepository for TestRefreshRepository {
         }
     }
 
-    async fn purge_expired_before(
-        &self,
-        cutoff: chrono::DateTime<Utc>,
-    ) -> Result<u64, UserError> {
+    async fn purge_expired_before(&self, cutoff: chrono::DateTime<Utc>) -> Result<u64, UserError> {
         let mut tokens = self.tokens.lock().unwrap();
         // 与 PG 实现一致：只删过期的 token 行，不动 sessions 表。
         let before = tokens.len();
@@ -988,8 +979,17 @@ async fn register_without_username_generates_unique_from_email() {
         )
         .await
         .unwrap();
-    assert_eq!(s1.user.username, "nina", "generated from email prefix");
-    // 同邮箱前缀再注册：自动加后缀（nina 已被占）
+    assert!(
+        s1.user.username.starts_with("nina"),
+        "generated from email prefix: {}",
+        s1.user.username
+    );
+    assert_eq!(
+        s1.user.username.len(),
+        8,
+        "base(4) + suffix(4) fixed length"
+    );
+    // 同邮箱前缀再注册：同 base 不同后缀（新账号，不是同一用户）
     let s2 = svc
         .register(
             None,
@@ -1000,7 +1000,12 @@ async fn register_without_username_generates_unique_from_email() {
         )
         .await
         .unwrap();
-    assert_eq!(s2.user.username, "nina2", "suffix on conflict");
+    assert_ne!(s2.user.id, s1.user.id);
+    assert!(s2.user.username.starts_with("nina"));
+    assert_ne!(
+        &s2.user.username, &s1.user.username,
+        "same base, new suffix"
+    );
 }
 
 #[tokio::test]
@@ -1159,7 +1164,7 @@ async fn login_failure_counts_toward_lockout_and_success_resets() {
         "http://localhost:8080".to_string(),
     );
     svc.register(
-        None,
+        Some("kate"),
         "kate@example.com",
         "Str0ng-pass!",
         "9.9.9.9",
@@ -1220,7 +1225,7 @@ async fn locked_account_rejects_before_password_check() {
         "http://localhost:8080".to_string(),
     );
     svc.register(
-        None,
+        Some("liam"),
         "liam@example.com",
         "Str0ng-pass!",
         "9.9.9.9",
@@ -1331,7 +1336,7 @@ async fn audit_events_recorded_for_security_actions() {
 
     let s = svc
         .register(
-            None,
+            Some("mona"),
             "mona@example.com",
             "Str0ng-pass!",
             "2.2.2.2",
@@ -1394,7 +1399,7 @@ async fn oauth_new_user_auto_registers_and_logs_in() {
     );
 
     // username 从邮箱前缀推导
-    assert_eq!(s1.user.username, "nina");
+    assert!(s1.user.username.starts_with("nina"));
 
     // 二次登录：同身份直接登录既有账号（不新建用户、身份不重复绑定）
     let s2 = svc
@@ -1460,17 +1465,18 @@ async fn oauth_same_email_merges_into_existing_account() {
 #[tokio::test]
 async fn oauth_username_conflict_gets_suffix() {
     let svc = service();
-    // 占用 nina 用户名
-    svc.register(
-        Some("nina"),
-        "nina-plain@example.com",
-        "Str0ng-pass!",
-        "127.0.0.1",
-        &SessionContext::default(),
-    )
-    .await
-    .unwrap();
-    // GitHub 邮箱前缀同为 nina → 自动去重为 nina2
+    // 占用 nina 用户名（显式注册 nina-plain@example.com）
+    let plain = svc
+        .register(
+            Some("nina"),
+            "nina-plain@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    // GitHub 邮箱前缀同为 nina → 同 base 不同随机后缀
     let s = svc
         .login_with_identity(
             "github",
@@ -1482,7 +1488,9 @@ async fn oauth_username_conflict_gets_suffix() {
         )
         .await
         .unwrap();
-    assert_eq!(s.user.username, "nina2");
+    assert!(s.user.username.starts_with("nina"));
+    assert_eq!(s.user.username.len(), 8);
+    assert_ne!(s.user.username, plain.user.username, "distinct suffix");
 }
 
 #[tokio::test]
@@ -1557,7 +1565,8 @@ async fn magic_link_new_email_registers_and_existing_logs_in() {
     assert_eq!(s.user.email, "rory@example.com");
     assert!(s.user.email_verified);
     assert!(s.user.password_hash.is_none());
-    assert_eq!(s.user.username, "rory");
+    assert!(s.user.username.starts_with("rory"));
+    assert_eq!(s.user.username.len(), 8);
 
     // 同邮箱再次请求 + verify → 登录既有账号
     svc2.request_magic_link("rory@example.com", "6.6.6.6")
@@ -2406,7 +2415,11 @@ async fn signup_code_flow_creates_verified_user() {
         .await
         .unwrap();
     assert!(s.user.email_verified, "signup confirm = verified");
-    assert_eq!(s.user.username, "vada", "auto from email prefix");
+    assert!(
+        s.user.username.starts_with("vada"),
+        "auto from email prefix"
+    );
+    assert_eq!(s.user.username.len(), 8);
     assert!(!s.refresh_token.is_empty());
 
     // 码一次性：复用失败
@@ -2470,7 +2483,8 @@ async fn signup_link_flow_creates_verified_user() {
         .await
         .unwrap();
     assert!(s.user.email_verified);
-    assert_eq!(s.user.username, "wendy");
+    assert!(s.user.username.starts_with("wendy"));
+    assert_eq!(s.user.username.len(), 9, "wendy(5)+suffix(4)");
 
     // 交叉用途：signup link token 不能当 password_reset 用
     assert!(matches!(
@@ -3255,4 +3269,151 @@ async fn entry_email_global_switches_still_cap_platforms() {
     let html = sent.sent.lock().unwrap()[0].2.clone();
     assert!(html.contains("letter-spacing:8px"), "code on");
     assert!(!html.contains("rovortex://entry"), "global off caps dp");
+}
+
+// ---- 自动生成用户名（issue #6：base≤6 + 固定 4 位 base36 后缀）----
+
+/// 长前缀截 6 位 + 4 位后缀，总长 10；后缀字符集正确。
+#[tokio::test]
+async fn generated_username_truncates_base_and_has_fixed_suffix() {
+    let svc = service();
+    let s = svc
+        .register(
+            None,
+            "christopher.torvalds@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u = &s.user.username;
+    assert_eq!(u.len(), 10, "base(6)+suffix(4), got {u}");
+    assert!(u.starts_with("christ"));
+    let (base, suffix) = u.split_at(6);
+    assert_eq!(base, "christ");
+    assert!(
+        suffix
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
+        "suffix must be base36, got {suffix}"
+    );
+}
+
+/// 多字节字符过滤后长度按 ASCII 计，截断不破 UTF-8；纯符号前缀 → `user` 兜底。
+#[tokio::test]
+async fn generated_username_handles_multibyte_and_empty_base() {
+    let svc = service();
+    let s1 = svc
+        .register(
+            None,
+            "山田太郎@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u1 = &s1.user.username;
+    assert!(
+        u1.starts_with("user"),
+        "no ascii chars → user fallback: {u1}"
+    );
+    assert_eq!(u1.len(), 8, "user(4)+suffix(4)");
+    assert!(u1.is_ascii(), "must be pure ascii");
+
+    // 纯符号前缀同兜底（... 在 validate_email 的 local 部分合法）
+    let s2 = svc
+        .register(
+            None,
+            "...@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    assert!(s2.user.username.starts_with("user"));
+    assert_ne!(&s2.user.username, u1, "same base, distinct suffixes");
+}
+
+/// 数字开头前缀补 `u` 前缀（validate_username 要求字母开头）。
+#[tokio::test]
+async fn generated_username_prepends_letter_for_digit_leading_base() {
+    let svc = service();
+    let s = svc
+        .register(
+            None,
+            "619hunter@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u = &s.user.username;
+    // base = "u" + "619hun"(截6) = u619hu
+    assert!(
+        u.starts_with("u619hu"),
+        "digit-leading base gets u prefix: {u}"
+    );
+    assert_eq!(u.len(), 10);
+    assert!(u.chars().next().is_some_and(|c| c.is_ascii_alphabetic()));
+}
+
+/// 冲突重试：同 base（dup1~3 前缀均为 dup…不可控）→ 用固定 base 最简方式：
+/// 三个邮箱前缀都被截到同一 base 不可行，改用不同邮箱 + 手工验证重试路径：
+/// mock 层面 TestRepository 的唯一索引即约束裁判，同 base 注册各自拿不同后缀。
+#[tokio::test]
+async fn generated_username_collisions_retry_via_unique_constraint() {
+    let svc = service();
+    let mut seen = Vec::new();
+    for email in ["dup@example.com", "dup@other.com", "dup@third.com"] {
+        let s = svc
+            .register(
+                None,
+                email,
+                "Str0ng-pass!",
+                "127.0.0.1",
+                &SessionContext::default(),
+            )
+            .await
+            .unwrap();
+        assert!(s.user.username.starts_with("dup"));
+        assert_eq!(s.user.username.len(), 7, "dup(3)+suffix(4)");
+        assert!(
+            !seen.contains(&s.user.username),
+            "suffix must differ on collision: {:?}",
+            seen
+        );
+        seen.push(s.user.username);
+    }
+}
+
+/// base(6)+suffix(4) 是唯一性重试下的上界：极端长前缀也一样收敛到 ≤10。
+#[test]
+fn username_base_rules() {
+    use crate::service::UserService;
+    assert_eq!(
+        UserService::username_base_from("abc123@example.com"),
+        "abc123"
+    );
+    assert_eq!(
+        UserService::username_base_from("a_b-c d@example.com"),
+        "abcd"
+    );
+    assert_eq!(
+        UserService::username_base_from("9lives@example.com"),
+        "u9live"
+    );
+    assert_eq!(UserService::username_base_from("@example.com"), "user");
+    assert_eq!(
+        UserService::username_base_from("abcdefghijklmnop@x.com"),
+        "abcdef"
+    );
+    // 下划线被过滤（无分隔符方案）
+    assert_eq!(
+        UserService::username_base_from("user_name@example.com"),
+        "userna"
+    );
 }

@@ -123,13 +123,10 @@ impl RefreshTokenRepository for PgRefreshTokenRepository {
         &self,
         cutoff: DateTime<Utc>,
     ) -> Result<u64, rovortex_users::UserError> {
-        let result = sqlx::query!(
-            "DELETE FROM refresh_tokens WHERE expires_at < $1",
-            cutoff
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(map_err)?;
+        let result = sqlx::query!("DELETE FROM refresh_tokens WHERE expires_at < $1", cutoff)
+            .execute(&self.pool)
+            .await
+            .map_err(map_err)?;
         Ok(result.rows_affected())
     }
 }

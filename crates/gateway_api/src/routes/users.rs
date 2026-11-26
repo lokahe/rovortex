@@ -14,7 +14,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterRequest {
-    /// 可选：想要展示的用户名。缺省由邮箱前缀自动生成（冲突加数字后缀）；
+    /// 可选：想要展示的用户名。缺省自动生成（邮箱前缀特征 + 固定 4 位随机后缀）；
     /// 占用冲突返回 409，客户端可不填避免撞名。
     #[serde(default)]
     pub username: Option<String>,

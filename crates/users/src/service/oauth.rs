@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{ProfilePatch, Session, SessionContext, SessionView, UserService};
 use crate::audit::AuditAction;
-use crate::domain::{NewUser, UserError, validate_email, validate_username};
+use crate::domain::{NewUser, User, UserError, validate_email};
 use crate::oauth_identity::{ExternalIdentity, ExternalProfile, NewExternalIdentity};
 use crate::password::hash_password;
 
@@ -86,12 +86,11 @@ impl UserService {
             }
             // 3. 全新用户：自动注册（平台已验证邮箱 → 直接标记 email_verified）
             None => {
-                let username = self.unique_username_from(email, profile).await?;
+                let email_owned = email.to_string();
                 let mut user = self
-                    .repo
-                    .create(NewUser {
+                    .create_with_generated_username(email, |username| NewUser {
                         username,
-                        email: email.into(),
+                        email: email_owned.clone(),
                         password_hash: None,
                     })
                     .await?;
@@ -179,51 +178,66 @@ impl UserService {
         Ok(())
     }
 
-    /// 从邮箱前缀推导用户名，冲突时追加数字后缀（如 alice → alice2 → alice3）。
-    /// 有平台资料时优先用 display_name / 平台用户名风格字段做候选（需通过校验）。
-    pub(super) async fn unique_username_from(
+    /// 自动生成用户名：邮箱前缀特征（base ≤6）+ 固定 4 位 base36 随机后缀，总长 ≤10。
+    ///
+    /// 唯一性不预查库——生成阶段 0 次读；并发与撞名一律由数据库唯一索引裁决，
+    /// 撞 `UsernameTaken` 换后缀重试（最多 3 次）。issue #6。
+    pub(super) async fn create_with_generated_username(
         &self,
         email: &str,
-        profile: Option<&ExternalProfile>,
-    ) -> Result<String, UserError> {
-        // 平台提供的展示名若合法且未被占用，优先采用（如 github login）
-        if let Some(p) = profile {
-            for candidate_src in [p.display_name.as_deref()] {
-                let Some(src) = candidate_src else { continue };
-                let candidate: String = src
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect();
-                if candidate.len() < 3 {
-                    continue;
+        make_user: impl Fn(String) -> NewUser,
+    ) -> Result<User, UserError> {
+        let base = Self::username_base_from(email);
+        let mut last_err = None;
+        for _ in 0..3 {
+            let candidate = format!("{base}{}", Self::random_suffix());
+            match self.repo.create(make_user(candidate)).await {
+                Ok(user) => return Ok(user),
+                Err(UserError::UsernameTaken(_)) => {
+                    last_err = Some(UserError::UsernameTaken(base.clone()))
                 }
-                if self.repo.find_by_username(&candidate).await?.is_none()
-                    && validate_username(&candidate).is_ok()
-                {
-                    return Ok(candidate);
-                }
+                Err(e) => return Err(e),
             }
         }
-        let base: String = email
+        Err(last_err.unwrap_or(UserError::Hashing(
+            "username generation exhausted retries".into(),
+        )))
+    }
+
+    /// 邮箱前缀 → base：过滤 `[a-zA-Z0-9]`；空则 `user`；首字符非字母补 `u`
+    /// （validate_username 要求字母开头，如 `619xx@x.com`）；截 6 位。
+    /// 过滤后必为 ASCII，截断不破 UTF-8 边界。
+    pub(super) fn username_base_from(email: &str) -> String {
+        let filtered: String = email
             .split('@')
             .next()
-            .unwrap_or("user")
+            .unwrap_or("")
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .filter(|c| c.is_ascii_alphanumeric())
             .collect();
-        let base = if base.len() >= 3 {
+        let base = if filtered.is_empty() {
+            "user".to_string()
+        } else {
+            filtered
+        };
+        let base = if base.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
             base
         } else {
-            format!("user{base}")
+            format!("u{base}")
         };
-        let mut candidate = base.clone();
-        let mut n = 1u32;
-        while self.repo.find_by_username(&candidate).await?.is_some() {
-            n += 1;
-            candidate = format!("{base}{n}");
+        base.chars().take(6).collect()
+    }
+
+    /// 4 位 base36 后缀，取自 Uuid v4 的 128 位（无新增随机源依赖）。
+    fn random_suffix() -> String {
+        const ALPHABET: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut bits = Uuid::new_v4().as_u128();
+        let mut suffix = [0u8; 4];
+        for slot in &mut suffix {
+            *slot = ALPHABET[(bits % 36) as usize];
+            bits /= 36;
         }
-        validate_username(&candidate)?;
-        Ok(candidate)
+        suffix.iter().map(|b| *b as char).collect()
     }
 
     /// 为无密码账号设置初值密码（不需要验旧密码）；已有密码的账号必须走 change_password。
