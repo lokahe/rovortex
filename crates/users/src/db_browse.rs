@@ -7,6 +7,8 @@
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::audit::NewAuditLog;
+
 /// 允许浏览的表白名单（不含 _sqlx_migrations 等内部表）。
 pub const BROWSABLE_TABLES: &[&str] = &[
     "users",
@@ -68,6 +70,14 @@ pub struct BrowseParams {
     pub search: String,
 }
 
+/// 行级写请求：业务变更 + 审计条目一起传入，实现层必须保证
+/// 两者同事务提交（审计失败 = 变更回滚，杜绝无审计的写）。
+#[derive(Debug, Clone)]
+pub struct RowWrite<'a> {
+    pub columns: &'a [(String, Value)],
+    pub audit: NewAuditLog,
+}
+
 #[async_trait::async_trait]
 pub trait DbBrowser: Send + Sync {
     /// 白名单内各表的行数。
@@ -78,21 +88,22 @@ pub trait DbBrowser: Send + Sync {
     async fn browse_rows(&self, params: &BrowseParams) -> Result<Vec<Value>, DbBrowseError>;
     /// 与 browse_rows 同过滤条件下的行数。
     async fn count_rows(&self, table: &str, search: &str) -> Result<i64, DbBrowseError>;
-    /// 插入一行：列须属于该表且非 GENERATED。返回新行 id。
-    async fn insert_row(
-        &self,
-        table: &str,
-        columns: &[(String, Value)],
-    ) -> Result<Uuid, DbBrowseError>;
-    /// 更新一行（按 UUID 主键 id）：列须属于该表且非 GENERATED。
+    /// 插入一行 + 写审计（同事务）：列须属于该表且非 GENERATED。返回新行 id。
+    async fn insert_row(&self, table: &str, write: RowWrite<'_>) -> Result<Uuid, DbBrowseError>;
+    /// 更新一行 + 写审计（同事务，按 UUID 主键 id）：列须属于该表且非 GENERATED。
     async fn update_row(
         &self,
         table: &str,
         id: Uuid,
-        columns: &[(String, Value)],
+        write: RowWrite<'_>,
     ) -> Result<u64, DbBrowseError>;
-    /// 删除一行（按 UUID 主键 id）。
-    async fn delete_row(&self, table: &str, id: Uuid) -> Result<u64, DbBrowseError>;
+    /// 删除一行 + 写审计（同事务，按 UUID 主键 id）。
+    async fn delete_row(
+        &self,
+        table: &str,
+        id: Uuid,
+        write: RowWrite<'_>,
+    ) -> Result<u64, DbBrowseError>;
 }
 
 /// 挡掉 GENERATED 列；列是否真属于该表由 storage_pg 的 describe 兜底校验。

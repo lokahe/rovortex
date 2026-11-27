@@ -15,7 +15,7 @@ use crate::routes::auth::AdminUser;
 use crate::state::AppState;
 use rovortex_users::audit::{AuditAction, NewAuditLog};
 use rovortex_users::db_browse::{
-    BrowseParams, DbBrowseError, default_sort, resolve_sort_column, resolve_table,
+    BrowseParams, DbBrowseError, RowWrite, default_sort, resolve_sort_column, resolve_table,
     resolve_writable_columns,
 };
 
@@ -142,7 +142,7 @@ fn db_error(e: DbBrowseError) -> ApiError {
     }
 }
 
-// ---- 行级写操作（insert / update / delete，全部写审计） ----
+// ---- 行级写操作（insert / update / delete，变更与审计同事务提交） ----
 
 #[derive(Debug, Deserialize)]
 pub struct RowPayload {
@@ -150,25 +150,22 @@ pub struct RowPayload {
     pub columns: std::collections::HashMap<String, Value>,
 }
 
-/// 写操作审计（失败不阻断业务，与其他审计点一致）。
-async fn audit_write(
-    state: &AppState,
+/// 组装行级写请求：变更列 + 审计条目一起交给 storage_pg（同事务执行）。
+fn row_write<'a>(
     admin: &AdminUser,
     action: AuditAction,
     table: &str,
     detail: String,
-) {
-    if let Err(e) = state
-        .audit
-        .append(NewAuditLog {
+    columns: &'a [(String, Value)],
+) -> RowWrite<'a> {
+    RowWrite {
+        columns,
+        audit: NewAuditLog {
             user_id: Some(admin.user_id),
             action,
             detail: format!("{table}: {detail}"),
             client_ip: String::new(),
-        })
-        .await
-    {
-        tracing::warn!(error = %e, "failed to append db-write audit log");
+        },
     }
 }
 
@@ -183,26 +180,22 @@ pub async fn insert_row(
     let mut columns: Vec<(String, Value)> = payload.columns.into_iter().collect();
     columns.sort_by(|a, b| a.0.cmp(&b.0));
     resolve_writable_columns(table, &columns).map_err(db_error)?;
+    let detail = format!(
+        "cols={}",
+        columns
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     let id = state
         .db_browser
-        .insert_row(table, &columns)
+        .insert_row(
+            table,
+            row_write(&admin, AuditAction::AdminDbInsert, table, detail, &columns),
+        )
         .await
         .map_err(db_error)?;
-    audit_write(
-        &state,
-        &admin,
-        AuditAction::AdminDbInsert,
-        table,
-        format!(
-            "id={id} cols={}",
-            columns
-                .iter()
-                .map(|(n, _)| n.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-    )
-    .await;
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
@@ -220,29 +213,26 @@ pub async fn update_row(
         return Err(ApiError::bad_request("no columns to update".into()));
     }
     resolve_writable_columns(table, &columns).map_err(db_error)?;
+    let detail = format!(
+        "cols={}",
+        columns
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     let affected = state
         .db_browser
-        .update_row(table, id, &columns)
+        .update_row(
+            table,
+            id,
+            row_write(&admin, AuditAction::AdminDbUpdate, table, detail, &columns),
+        )
         .await
         .map_err(db_error)?;
     if affected == 0 {
         return Err(ApiError::not_found());
     }
-    audit_write(
-        &state,
-        &admin,
-        AuditAction::AdminDbUpdate,
-        table,
-        format!(
-            "id={id} cols={}",
-            columns
-                .iter()
-                .map(|(n, _)| n.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-    )
-    .await;
     Ok(Json(serde_json::json!({ "updated": affected })))
 }
 
@@ -255,19 +245,21 @@ pub async fn delete_row(
     let table = resolve_table(&table).map_err(db_error)?;
     let affected = state
         .db_browser
-        .delete_row(table, id)
+        .delete_row(
+            table,
+            id,
+            row_write(
+                &admin,
+                AuditAction::AdminDbDelete,
+                table,
+                format!("id={id}"),
+                &[],
+            ),
+        )
         .await
         .map_err(db_error)?;
     if affected == 0 {
         return Err(ApiError::not_found());
     }
-    audit_write(
-        &state,
-        &admin,
-        AuditAction::AdminDbDelete,
-        table,
-        format!("id={id}"),
-    )
-    .await;
     Ok(Json(serde_json::json!({ "deleted": affected })))
 }
