@@ -195,6 +195,24 @@ docker system df                   # 磁盘占用
 docker image prune -a              # 清理无用镜像（磁盘紧张时）
 ```
 
+## 单实例约束（issue #12，扩容前必读）
+
+**当前架构仅支持单实例部署，不可水平扩容。** 以下组件为进程内实现，多副本会破坏正确性：
+
+| 组件 | 位置 | 多副本后果 |
+|---|---|---|
+| LoginGuard 登录限流 | 进程内存 | 计数分散：5 次失败锁 15 分钟的阈值可被请求分散到多实例绕过 |
+| MailRateLimiter / 验证码限流 | 进程内存 | 每邮箱/每 IP 额度变成"每实例额度"，发信限流失效 |
+| 定时任务框架（jobs） | 进程内 spawn 循环 | 多实例会并发重复执行清理任务（cleanup 本身幂等但审计会翻倍） |
+| /metrics 折线图、日志 ring buffer、SSE 实时推送 | 进程内存 | 各副本数据割裂，重启即丢（可观测数据，允许丢失） |
+
+**扩容前置条件**（实现 trait 已就位，迁移成本可控）：
+- 限流：`LoginGuard` / 限流器换 PG 或 Redis 实现（trait 抽象在 `users::rate_limit`）
+- 任务协调：jobs 框架加 PG advisory lock，保证清理任务全集群单飞
+- 确认无状态化：admin 日志 SSE / metrics 本来就允许丢失，无需迁移
+
+单实例也意味着：**不要用 docker compose `--scale rovortex=N`**，也不要在别的主机起第二份应用连同一个库。
+
 ## 已知限制 / 后续待办
 
 - [ ] 8080 裸 HTTP 直暴露公网，需加反代 + TLS（Caddy 最省事，自动申请证书）

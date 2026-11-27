@@ -15,6 +15,8 @@ services:
     restart: unless-stopped
 
   rovortex:
+    # 单实例约束（docs/DEPLOY.md「单实例约束」节）：限流/定时任务/日志 ring buffer
+    # 均为进程内实现，禁止 --scale 或多主机连同一库。
     build:
       context: .
       dockerfile: crates/gateway_api/Dockerfile
