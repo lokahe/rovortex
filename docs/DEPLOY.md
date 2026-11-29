@@ -103,12 +103,16 @@ docker images    # 确认 rovortex-rovortex:latest、postgres:16-alpine
 
 ```bash
 printf 'DB_PASSWORD=你的强密码\n' > .env
-printf 'ROVORTEX_JWT_SECRET=强随机值(openssl rand -base64 48)\n' >> .env
+# JWT 密钥必须强随机（启动时校验：空/占位/<32 字符拒绝启动，issue #17）
+printf 'ROVORTEX_JWT_SECRET=%s\n' "$(openssl rand -base64 48)" >> .env
 printf 'RESEND_API_KEY=re_xxx\n' >> .env            # 可选：不发邮件可留空（退化为日志）
 printf 'ROVORTEX_MAIL_FROM=onboarding@resend.dev\n' >> .env
 printf 'ROVORTEX_VERIFY_URL_BASE=https://api.lokahe.top:8443\n' >> .env
 chmod 600 .env
 ```
+
+- 换 `ROVORTEX_JWT_SECRET` 的后果：所有已签发 access token 立即作废（验签失败），
+  用户需重新登录；refresh token 不受影响（库里只存哈希，与该密钥无关）
 
 - compose 里 `ROVORTEX_DB_URL: postgres://rovortex:${DB_PASSWORD}@pg:5432/rovortex` 自动注入
 - PG 容器**首次启动**用它初始化密码；之后改密码须进库 ALTER USER，光改 .env 无效

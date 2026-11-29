@@ -40,8 +40,8 @@ impl Config {
         Self {
             dsn: std::env::var("ROVORTEX_DB_URL")
                 .unwrap_or_else(|_| "postgres://localhost:5432/rovortex".to_string()),
-            jwt_secret: std::env::var("ROVORTEX_JWT_SECRET")
-                .expect("ROVORTEX_JWT_SECRET must be set"),
+            // issue #17：缺失/空白/占位/过短密钥在 config 层校验，弱密钥拒绝启动。
+            jwt_secret: crate::config::jwt_secret_from_env(),
             mail_from: std::env::var("ROVORTEX_MAIL_FROM")
                 .unwrap_or_else(|_| "onboarding@resend.dev".to_string()),
             // compose 的 ${VAR:-} 会注入空串：空 key 视同未配置，走日志降级。
