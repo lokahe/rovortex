@@ -144,6 +144,23 @@ http://api.lokahe.top {
 - ufw 需放行 `8443/tcp` 和 `80/tcp`
 - 证书自动续期（Caddy 内置，90 天周期）
 
+### 端口安全模型（issue #16）
+
+对外只暴露 TLS 入口，裸 HTTP 不出宿主机：
+
+| 端口 | 绑定 | 公网可达 | 用途 |
+|---|---|---|---|
+| 8443/tcp | Caddy | 是 | **唯一 API 入口**（TLS 反代 → localhost:8080） |
+| 80/tcp | Caddy | 是 | 仅 ACME 证书签发 + 301 跳转 HTTPS |
+| 8080 | 容器 NAT → `127.0.0.1` | **否** | 应用端口；compose 写 `127.0.0.1:8080:8080` 只绑 loopback |
+| 443 | sing-box | 是 | 穿墙服务（与本应用无关，不可动） |
+
+- compose 的 `127.0.0.1:8080:8080` 是关键：Docker 端口发布走 iptables NAT，**绕过 ufw**——
+  写成 `8080:8080` 时即使 ufw 没有 allow 规则，公网也能直连裸 HTTP。绑 loopback 后 NAT
+  规则只对 127.0.0.1 生效，公网 8080 立即不可达。
+- 部署后必须验证（见第 8 步）：本机 `curl http://localhost:8080/health` 通、
+  外部 `curl http://<IP>:8080/health` **不通**（connection refused / timeout）。
+
 ### 第 7 步：启动
 
 ```bash
@@ -158,11 +175,14 @@ pg 起且健康检查通过 → 应用启动 → 自动跑迁移建表。
 
 ```bash
 # 服务器上
-curl http://localhost:8080/health
+curl http://localhost:8080/health                # {"status":"ok"}（仅 loopback 可达）
 docker compose logs rovortex | grep -i listen
 
-# 本地（验证公网可达）
-curl http://45.76.71.93:8080/health
+# 本地（走 TLS 入口验证公网可达性）
+curl https://api.lokahe.top:8443/health
+
+# 本地（反向检查：8080 公网必须不可达，期望 connection refused / timeout）
+curl -m 5 http://45.76.71.93:8080/health || echo "OK: 8080 not reachable"
 ```
 
 ### 第 9 步：日常迭代（第二次以后）
@@ -345,8 +365,8 @@ jobs:
 ```bash
 git add .github/workflows/deploy.yml && git commit -m "ci: add deploy workflow" && git push
 # GitHub 仓库页 → Actions 标签页看进度（约 10 分钟）
-# 成功后验证
-curl http://45.76.71.93:8080/health
+# 成功后验证（TLS 入口；8080 仅 loopback，公网不可达）
+curl https://api.lokahe.top:8443/health
 ```
 
 ## 回滚

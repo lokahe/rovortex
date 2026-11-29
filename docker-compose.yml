@@ -51,12 +51,14 @@ services:
       EMAIL_APP_LINK_SCHEME: ${EMAIL_APP_LINK_SCHEME:-}
       RUST_LOG: info
     ports:
-      - "8080:8080"
+      # 仅绑 loopback（issue #16）：公网只走 Caddy TLS 入口（8443），
+      # 裸 HTTP 8080 不出宿主机。Caddy 上游 localhost:8080 不受影响。
+      - "127.0.0.1:8080:8080"
     volumes:
       # admin 配置页读写 .env（/app/config/.env）；宿主机侧即 /srv/rovortex/.env
+      # 重启请求 marker（.restart-request）也写这里，由宿主机 systemd path unit
+      # （deploy/systemd/rovortex-restart.path）消费后执行重启——不挂 docker.sock（issue #18）
       - /srv/rovortex:/app/config
-      # admin 配置页重启自身容器（docker API over unix socket）
-      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       pg:
         condition: service_healthy
