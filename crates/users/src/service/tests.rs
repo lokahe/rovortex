@@ -3645,3 +3645,118 @@ fn username_base_rules() {
         "userna"
     );
 }
+
+// ---- issue #15：鉴权状态检查（ensure_active / ensure_active_admin）----
+
+/// (service, repo句柄)：状态测试需要直接改库（封禁/提升 admin），与 service 共享同一份内存数据。
+fn service_with_repo() -> (UserService, Arc<TestRepository>) {
+    let repo = Arc::new(TestRepository::new());
+    let refresh_repo = TestRefreshRepository::new().with_users(repo.clone());
+    let svc = UserService::with_config(
+        repo.clone() as Arc<dyn UserRepository>,
+        Arc::new(refresh_repo) as Arc<dyn RefreshTokenRepository>,
+        Arc::new(TestVerificationRepository::new()),
+        Arc::new(TestMailSender::default()) as Arc<dyn MailSender>,
+        Arc::new(NoopLoginGuard),
+        Arc::new(TestAuditRepository::default()),
+        Arc::new(TestIdentityRepository::new()),
+        "http://localhost:8080".to_string(),
+        crate::service::UserServiceConfig::default(),
+    );
+    (svc, repo)
+}
+
+/// 注册一个用户并返回（service, repo, session）的快捷入口。
+async fn signup_with_repo(
+    email: &str,
+    username: &str,
+) -> (UserService, Arc<TestRepository>, crate::service::Session) {
+    let (svc, repo) = service_with_repo();
+    let session = svc
+        .register(
+            Some(username),
+            email,
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    (svc, repo, session)
+}
+
+#[tokio::test]
+async fn ensure_active_allows_active_user() {
+    let (svc, _repo, s) = signup_with_repo("ena1@example.com", "ena1").await;
+    let got = svc.ensure_active(s.user.id).await.unwrap();
+    assert_eq!(got.id, s.user.id);
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_banned_and_allows_after_unban() {
+    let (svc, repo, s) = signup_with_repo("ena2@example.com", "ena2").await;
+
+    repo.set_status(s.user.id, crate::service::BANNED_STATUS)
+        .await
+        .unwrap();
+    assert!(matches!(
+        svc.ensure_active(s.user.id).await,
+        Err(UserError::AccountBanned)
+    ));
+
+    // 解封恢复（封禁也吊销了 refresh token，但 access 状态检查独立于此）。
+    repo.set_status(s.user.id, 0).await.unwrap(); // 0 = ACTIVE_STATUS
+    svc.ensure_active(s.user.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_deleted_user() {
+    let (svc, repo, s) = signup_with_repo("ena3@example.com", "ena3").await;
+
+    repo.set_status(s.user.id, crate::service::DELETED_STATUS)
+        .await
+        .unwrap();
+    assert!(matches!(
+        svc.ensure_active(s.user.id).await,
+        Err(UserError::AccountDeleted)
+    ));
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_missing_user() {
+    let svc = service();
+    assert!(matches!(
+        svc.ensure_active(Uuid::now_v7()).await,
+        Err(UserError::UserNotFound)
+    ));
+}
+
+#[tokio::test]
+async fn ensure_active_admin_allows_admin_and_rejects_non_admin() {
+    let (svc, repo, s) = signup_with_repo("ena4@example.com", "ena4").await;
+
+    // 非 admin：Forbidden（而非 UserNotFound/Banned）。
+    assert!(matches!(
+        svc.ensure_active_admin(s.user.id).await,
+        Err(UserError::Forbidden)
+    ));
+
+    repo.promote_admin(s.user.id).await.unwrap();
+    svc.ensure_active_admin(s.user.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn ensure_active_admin_rejects_banned_admin() {
+    let (svc, repo, s) = signup_with_repo("ena5@example.com", "ena5").await;
+    repo.promote_admin(s.user.id).await.unwrap();
+    repo.set_status(s.user.id, crate::service::BANNED_STATUS)
+        .await
+        .unwrap();
+
+    // 封禁优先于 admin 判断：被封禁的管理员不能进 admin 端点。
+    assert!(matches!(
+        svc.ensure_active_admin(s.user.id).await,
+        Err(UserError::AccountBanned)
+    ));
+}
+

@@ -35,6 +35,11 @@ sqlx = { version = "0.8", default-features = false, features = [
     "migrate",
 ] }
 
+[dev-dependencies]
+# axum 0.8 的 Next 无公共构造器：中间件单测走 Router::oneshot 需要 tower。
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
+
 [features]
 default = ["admin-web"]
 admin-web = ["dep:rust-embed"]

@@ -81,4 +81,25 @@ impl AppSettings {
     pub async fn snapshot(&self) -> HashMap<String, String> {
         self.cache.read().await.clone()
     }
+
+    /// 测试专用：空键值对的内存实例（不持久化）。守卫单测等下游 crate 测试也用。
+    pub fn in_memory_for_test() -> Self {
+        Self {
+            store: Arc::new(NullSettingsStore),
+            cache: RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+/// [`AppSettings::in_memory_for_test`] 的空持久层。
+struct NullSettingsStore;
+
+#[async_trait]
+impl SettingsStore for NullSettingsStore {
+    async fn load_all(&self) -> Result<HashMap<String, String>, SettingsError> {
+        Ok(HashMap::new())
+    }
+    async fn put(&self, _: &str, _: &str) -> Result<(), SettingsError> {
+        Ok(())
+    }
 }

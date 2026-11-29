@@ -110,6 +110,36 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 测试专用：守卫中间件单测用（真 TokenSigner + stub 用户服务，
+    /// 不连 DB、不读环境变量）。正常路径一律走 [`AppState::with_log_buffer`]。
+    #[cfg(test)]
+    pub fn for_guard_test(tokens: rovortex_users::TokenSigner, users: Arc<UserService>) -> Self {
+        use test_support::*;
+
+        Self {
+            users,
+            admin: Arc::new(AdminService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+            )),
+            tokens: Arc::new(tokens),
+            metrics: Arc::new(crate::metrics::Metrics::new()),
+            log_buffer: crate::log_buffer::LogBuffer::new(16),
+            oauth_github: None,
+            oauth_google: None,
+            db_browser: Arc::new(NullRepo),
+            audit: Arc::new(NullRepo),
+            mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
+                crate::config::mail_rate_limit_config(),
+            )),
+            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            jobs: Arc::new(Vec::new()),
+            confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+        }
+    }
+
     /// `log_buffer` 由 main.rs 先构造（要装进 tracing subscriber）再传入，
     /// 保证 admin 日志页与 BufferLayer 写的是同一个实例。
     pub async fn with_log_buffer(log_buffer: crate::log_buffer::LogBuffer) -> Self {
@@ -242,5 +272,252 @@ impl Default for AppState {
     fn default() -> Self {
         // Default 只能在同步上下文构造；正常路径走 main 里的 async new()。
         panic!("use AppState::new().await in async context")
+    }
+}
+
+/// [`AppState::for_guard_test`] 的空实现桩：守卫单测不触达这些仓储，
+/// 全部 unimplemented!（误触达即测试失败，fail loudly）。
+#[cfg(test)]
+pub(crate) mod test_support {
+    use async_trait::async_trait;
+    use rovortex_users::{
+        AuditRepository, DbBrowseError, DbBrowser, EmailVerificationRepository, ExternalIdentity,
+        LoginGuard, MailError, MailSender, NewAuditLog, NewEmailVerification, NewExternalIdentity,
+        NewRefreshToken, OauthIdentityRepository, ProfilePatch, RefreshTokenRepository, SessionView,
+        User, UserError, VerificationPurpose,
+    };
+    use uuid::Uuid;
+
+    /// 单一空壳：实现全部守卫测试外围 trait（仅 append 有真实 no-op 行为，
+    /// 其余 unimplemented!）。
+    pub struct NullRepo;
+
+    #[async_trait]
+    impl rovortex_users::UserRepository for NullRepo {
+        async fn create(&self, _: rovortex_users::NewUser) -> Result<User, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_username(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_email(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_login(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_id(&self, _: Uuid) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn update_password_hash(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn mark_email_verified(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_email(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_username(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_profile(&self, _: Uuid, _: &ProfilePatch) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn is_admin(&self, _: Uuid) -> Result<bool, UserError> {
+            unimplemented!()
+        }
+        async fn list_users(
+            &self,
+            _: Option<&str>,
+            _: i64,
+            _: i64,
+        ) -> Result<Vec<User>, UserError> {
+            unimplemented!()
+        }
+        async fn count_users(&self, _: Option<&str>) -> Result<i64, UserError> {
+            unimplemented!()
+        }
+        async fn set_status(&self, _: Uuid, _: i16) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn soft_delete(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn restore(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn promote_admin(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn count_audit_by_action(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<Vec<(String, i64)>, UserError> {
+            unimplemented!()
+        }
+        async fn purge_deleted_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl RefreshTokenRepository for NullRepo {
+        async fn insert(&self, _: NewRefreshToken) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn find_active_by_hash(&self, _: &str) -> Result<Option<(Uuid, String)>, UserError> {
+            unimplemented!()
+        }
+        async fn consume_and_rotate(
+            &self,
+            _: &str,
+            _: NewRefreshToken,
+        ) -> Result<Option<rovortex_users::ConsumedSession>, UserError> {
+            unimplemented!()
+        }
+        async fn revoke_by_hash(&self, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn revoke_all_for_user(&self, _: Uuid) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+        async fn list_active_for_user(&self, _: Uuid) -> Result<Vec<SessionView>, UserError> {
+            unimplemented!()
+        }
+        async fn revoke_by_id(&self, _: Uuid, _: Uuid) -> Result<bool, UserError> {
+            unimplemented!()
+        }
+        async fn purge_expired_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl EmailVerificationRepository for NullRepo {
+        async fn insert(&self, _: NewEmailVerification) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn consume_by_hash(
+            &self,
+            _: &str,
+        ) -> Result<Option<(String, VerificationPurpose, Option<Uuid>)>, UserError> {
+            unimplemented!()
+        }
+        async fn purge_stale_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl AuditRepository for NullRepo {
+        async fn append(&self, _: NewAuditLog) -> Result<(), UserError> {
+            Ok(())
+        }
+        async fn list_for_user(
+            &self,
+            _: Uuid,
+            _: i64,
+        ) -> Result<Vec<rovortex_users::AuditEntry>, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl OauthIdentityRepository for NullRepo {
+        async fn find_by_external(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<ExternalIdentity>, UserError> {
+            unimplemented!()
+        }
+        async fn create_for_user(
+            &self,
+            _: NewExternalIdentity,
+        ) -> Result<ExternalIdentity, UserError> {
+            unimplemented!()
+        }
+        async fn list_for_user(&self, _: Uuid) -> Result<Vec<ExternalIdentity>, UserError> {
+            unimplemented!()
+        }
+        async fn remove(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_raw_profile(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Option<serde_json::Value>,
+        ) -> Result<(), UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl MailSender for NullRepo {
+        async fn send(&self, _: &str, _: &str, _: &str) -> Result<(), MailError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl LoginGuard for NullRepo {
+        async fn check(&self, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn record_failure(&self, _: &str) {}
+        async fn record_success(&self, _: &str) {}
+    }
+
+    #[async_trait]
+    impl DbBrowser for NullRepo {
+        async fn list_tables(&self) -> Result<Vec<rovortex_users::TableSummary>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn describe(&self, _: &str) -> Result<Vec<rovortex_users::ColumnInfo>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn browse_rows(
+            &self,
+            _: &rovortex_users::BrowseParams,
+        ) -> Result<Vec<serde_json::Value>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn count_rows(&self, _: &str, _: &str) -> Result<i64, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn insert_row(
+            &self,
+            _: &str,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<Uuid, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn update_row(
+            &self,
+            _: &str,
+            _: Uuid,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<u64, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn delete_row(
+            &self,
+            _: &str,
+            _: Uuid,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<u64, DbBrowseError> {
+            unimplemented!()
+        }
     }
 }

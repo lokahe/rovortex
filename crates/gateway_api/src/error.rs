@@ -71,6 +71,7 @@ impl IntoResponse for ApiError {
                     UserError::AccountBanned => (StatusCode::FORBIDDEN, "account_banned"),
                     UserError::AccountDeleted => (StatusCode::FORBIDDEN, "account_deleted"),
                     UserError::LastLoginMethod => (StatusCode::CONFLICT, "last_login_method"),
+                    UserError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
                     UserError::Hashing(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
                 };
                 (status, code, e.to_string())
