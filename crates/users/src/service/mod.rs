@@ -237,6 +237,35 @@ impl UserService {
         self.refresh.revoke_all_for_user(user_id).await
     }
 
+    // ---- 鉴权状态检查（issue #15）----
+    // 表现层中间件每请求调用：撤销延迟为 0（无缓存）。主键点查，成本可忽略；
+    // 引入缓存时须与撤销路径一起改（主动失效），并测试最大延迟。
+
+    /// 校验账号可发起受保护请求：存在且未封禁/未注销。
+    pub async fn ensure_active(&self, user_id: Uuid) -> Result<User, UserError> {
+        let user = self
+            .repo
+            .find_by_id(user_id)
+            .await?
+            .ok_or(UserError::UserNotFound)?;
+        if user.status == BANNED_STATUS {
+            return Err(UserError::AccountBanned);
+        }
+        if user.status == DELETED_STATUS {
+            return Err(UserError::AccountDeleted);
+        }
+        Ok(user)
+    }
+
+    /// [`UserService::ensure_active`] 的 admin 版：额外要求 `is_admin`。
+    pub async fn ensure_active_admin(&self, user_id: Uuid) -> Result<User, UserError> {
+        let user = self.ensure_active(user_id).await?;
+        if !user.is_admin {
+            return Err(UserError::Forbidden);
+        }
+        Ok(user)
+    }
+
     // ---- cron 清理用例（jobs 框架调用；结果摘要在 jobs 层拼）----
 
     /// 删除 expires_at 早于 cutoff 的 refresh token。
@@ -272,24 +301,34 @@ impl UserService {
         if user.status == DELETED_STATUS {
             return Err(UserError::AccountDeleted);
         }
-        let raw = generate_refresh_token();
-        let expires_at = chrono::Utc::now() + chrono::Duration::days(self.config.refresh_ttl_days);
-        self.refresh
-            .insert(NewRefreshToken {
-                id: Uuid::now_v7(),
-                user_id: user.id,
-                token_hash: hash_refresh_token(&raw),
-                expires_at,
-                device_label: ctx.device_label.clone(),
-                ua: ctx.ua.clone(),
-                ip: ctx.ip.clone(),
-            })
-            .await?;
+        let mut new_token = self.build_new_refresh_token(ctx);
+        let raw = std::mem::take(&mut new_token.raw);
+        new_token.user_id = user.id;
+        let expires_at = new_token.expires_at;
+        self.refresh.insert(new_token).await?;
         Ok(Session {
             user,
             refresh_token: raw,
             refresh_expires_at: expires_at,
         })
+    }
+
+    /// 生成新 refresh token（明文 + 哈希 + TTL）：轮换与首签共用。
+    /// 生成是领域规则（哈希算法/TTL/格式），不进仓储——仓储只在事务里插行。
+    /// `raw` 明文仅在签发瞬间存在于内存；`user_id` 按消费/登录到的用户填。
+    fn build_new_refresh_token(&self, ctx: &SessionContext) -> NewRefreshToken {
+        let raw = generate_refresh_token();
+        NewRefreshToken {
+            id: Uuid::now_v7(),
+            user_id: Uuid::nil(), // 由调用方按消费到的用户填
+            token_hash: hash_refresh_token(&raw),
+            expires_at: chrono::Utc::now()
+                + chrono::Duration::days(self.config.refresh_ttl_days),
+            device_label: ctx.device_label.clone(),
+            ua: ctx.ua.clone(),
+            ip: ctx.ip.clone(),
+            raw,
+        }
     }
 
     /// 登录：支持用户名或邮箱。

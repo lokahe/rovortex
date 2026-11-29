@@ -20,6 +20,7 @@ struct Claims {
     exp: i64,
 }
 
+#[derive(Clone)]
 pub struct TokenSigner {
     key: EncodingKey,
     decoding_key: DecodingKey,

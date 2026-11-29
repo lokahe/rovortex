@@ -2,7 +2,10 @@
 
 use uuid::Uuid;
 
-use super::{Session, SessionContext, UserService, token_utils::hash_refresh_token};
+use super::{
+    BANNED_STATUS, DELETED_STATUS, Session, SessionContext, UserService,
+    token_utils::hash_refresh_token,
+};
 use crate::audit::AuditAction;
 use crate::domain::UserError;
 use crate::password::{hash_password, verify_password};
@@ -109,21 +112,35 @@ impl UserService {
         client_ip: &str,
         ctx: &SessionContext,
     ) -> Result<Session, UserError> {
-        let (user_id, _) = self
+        // 预生成新 token（生成是领域规则，不进仓储）；仓储在单事务内完成
+        // 原子消费 + 查用户 + 插新 token（issue #14：判定即消费，失败全回滚）。
+        let new_token = self.build_new_refresh_token(ctx);
+        let consumed = self
             .refresh
-            .find_active_by_hash(token_hash)
+            .consume_and_rotate(token_hash, new_token)
             .await?
             .ok_or(UserError::InvalidRefreshToken)?;
-        self.refresh.revoke_by_hash(token_hash).await?;
 
-        let user = self
-            .repo
-            .find_by_id(user_id)
-            .await?
-            .ok_or(UserError::UserNotFound)?;
-        self.audit(Some(user.id), AuditAction::RefreshSuccess, "", client_ip)
-            .await;
-        self.issue_session(user, ctx).await
+        // 状态检查在事务提交后：封禁/注销用户的旧会话本就该失效，行为正确。
+        if consumed.user.status == BANNED_STATUS {
+            return Err(UserError::AccountBanned);
+        }
+        if consumed.user.status == DELETED_STATUS {
+            return Err(UserError::AccountDeleted);
+        }
+
+        self.audit(
+            Some(consumed.user.id),
+            AuditAction::RefreshSuccess,
+            "",
+            client_ip,
+        )
+        .await;
+        Ok(Session {
+            user: consumed.user,
+            refresh_token: consumed.new_refresh_token,
+            refresh_expires_at: consumed.refresh_expires_at,
+        })
     }
 
     /// 登出：吊销给定 refresh token（幂等：token 无效也返回成功）。
