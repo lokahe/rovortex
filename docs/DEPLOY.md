@@ -148,6 +148,28 @@ http://api.lokahe.top {
 - ufw 需放行 `8443/tcp` 和 `80/tcp`
 - 证书自动续期（Caddy 内置，90 天周期）
 
+### 第 6.6 步：重启请求 path unit（issue #18，每服务器一次性）
+
+admin 配置页的「重启容器」按钮**不依赖 docker.sock**（容器内拿不到 Docker 控制权）。
+机制：API 把重启请求写成 marker 文件 `/srv/rovortex/.restart-request`，宿主机上的
+systemd path unit 监听到它出现后执行 `docker compose up -d rovortex` 并删除 marker。
+
+unit 文件在 repo `deploy/systemd/`，每台新服务器手动安装一次（此后永不随部署变动）：
+
+```bash
+cp deploy/systemd/rovortex-restart.path  /etc/systemd/system/
+cp deploy/systemd/rovortex-restart.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now rovortex-restart.path
+```
+
+验证：`systemctl status rovortex-restart.path` 应为 active。
+
+- **没装这个 unit 的后果**：配置页点重启 → API 10 秒轮询 marker 未被消费 → 返回
+  「path unit missing」错误（不会假装成功），配置照常已写入 .env，手动
+  `docker compose up -d rovortex` 仍可生效
+- unit 文件写死 `/srv/rovortex` 路径，换部署目录要同步改 `.path`/`.service` 两处
+
 ### 端口安全模型（issue #16）
 
 对外只暴露 TLS 入口，裸 HTTP 不出宿主机：
@@ -239,10 +261,10 @@ docker image prune -a              # 清理无用镜像（磁盘紧张时）
 
 ## 已知限制 / 后续待办
 
-- [ ] 8080 裸 HTTP 直暴露公网，需加反代 + TLS（Caddy 最省事，自动申请证书）
 - [ ] `.env` 里是临时密码 `RovortexT3mp!2026`，需换正式强密码
 - [ ] 无零停机部署（替换容器有几秒中断）
 - [ ] 单机部署无自动恢复（容器崩了靠 restart: unless-stopped，机器挂了要手动）
+- [ ] cloud-01 安装 rovortex-restart.path（issue #18 上线时；见第 6.6 步）
 
 ## 什么时候升级到方案 B（CI/CD 或镜像仓库）
 

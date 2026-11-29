@@ -1,0 +1,13 @@
+[Unit]
+# issue #18：API 容器不再挂载 docker.sock。配置页「重启容器」改为写 marker
+# 文件（/srv/rovortex/.restart-request，容器内路径 /app/config/.restart-request），
+# 本 unit 监听到文件出现后触发 service 执行重启并删除 marker。
+Description=rovortex container restart requests (marker file from admin config page)
+
+[Path]
+# PathModified 对「文件被创建或被修改」都触发；marker 由 API 整文件写入，用 CreatedExists 语义更精确
+PathModified=/srv/rovortex/.restart-request
+Unit=rovortex-restart.service
+
+[Install]
+WantedBy=multi-user.target
