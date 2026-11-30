@@ -148,6 +148,25 @@ http://api.lokahe.top {
 - ufw 需放行 `8443/tcp` 和 `80/tcp`
 - 证书自动续期（Caddy 内置，90 天周期）
 
+**访问日志与凭据脱敏（issue #21）**：当前配置**未启用** Caddy 访问日志（无 `log` 指令 = 默认不记录），query 中的 access_token 不会在 Caddy 侧落盘。**将来如需开启**，必须带 query 过滤，否则 SSE 端点 URL 里的 access_token 会进日志：
+
+```caddyfile
+api.lokahe.top:8443 {
+	log {
+		output stderr
+		format filter {
+			request>uri query {
+				replace access_token REDACTED
+			}
+			wrap json
+		}
+	}
+	reverse_proxy localhost:8080
+}
+```
+
+应用侧访问日志（request_id 中间件）只记 path 不记 query，无需处理。
+
 ### 第 6.6 步：重启请求 path unit（issue #18，每服务器一次性）
 
 admin 配置页的「重启容器」按钮**不依赖 docker.sock**（容器内拿不到 Docker 控制权）。
