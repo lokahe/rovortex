@@ -50,7 +50,7 @@ gateway_api ──▶ users（业务层） ──▶ 无框架/存储依赖（to
   username 自动生成；
 - **login**：密码登录（LoginGuard 限流）、email-entry 统一入口（登录/注册合一，
   防枚举 200/202）；
-- **oauth**：GitHub + Google OIDC；身份绑定/解绑；资料同步；
+- **oauth**：GitHub + Google/Microsoft OIDC + Discord OAuth2；身份绑定/解绑；资料同步；
 - **password_reset**：verified-only 门（未验证账号不可走重置，防接管）；
 - **email_flows**：邮箱验证 / 变更邮箱，验证码 + PC 链接 + App 深链三通道矩阵；
 - **account**：注销（软删 + 冷静期）与恢复；
@@ -163,7 +163,7 @@ storage_pg / infra_mail (持久化 / 邮件实现)
 | Phase 2：JWT 双令牌、登录限流、refresh 轮换 | ✅ 已落地（+#14 原子轮换、+#15 状态检查） |
 | Phase 3：PostgreSQL 落地 | ✅ 已落地（12 个迁移，见 docs/DATABASE.md） |
 | Phase 4：邮箱验证、密码重置、审计日志 | ✅ 已落地（Resend 替代 lettre；三通道矩阵超原规划） |
-| Phase 5：RBAC、OAuth2、新业务模块 | OAuth ✅（GitHub+Google）；RBAC 未做（当前 admin 二元）；新业务模块未启动 |
+| Phase 5：RBAC、OAuth2、新业务模块 | OAuth ✅（GitHub+Google+Microsoft+Discord）；RBAC 未做（当前 admin 二元）；新业务模块未启动 |
 | ~~未决策：会话策略 JWT vs 服务端会话~~ | ✅ 已决策：混合模型（JWT + 服务端 refresh + 实时状态检查），见 §3 |
 | ~~未决策：观测后端 OTLP → Prometheus/Grafana 或 Jaeger~~ | 进程内 /metrics（折线图数据）+ ring buffer 日志页，未接外部后端；多实例前必须重决策（见 §6） |
 

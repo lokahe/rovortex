@@ -124,6 +124,16 @@ pub fn router(state: AppState) -> Router {
             "/api/auth/oauth/google/callback",
             get(oauth::google_callback),
         )
+        .route("/api/auth/oauth/microsoft", get(oauth::microsoft_authorize))
+        .route(
+            "/api/auth/oauth/microsoft/callback",
+            get(oauth::microsoft_callback),
+        )
+        .route("/api/auth/oauth/discord", get(oauth::discord_authorize))
+        .route(
+            "/api/auth/oauth/discord/callback",
+            get(oauth::discord_callback),
+        )
         .route("/api/auth/magic-link", post(magic::request_magic_link))
         .route("/api/auth/magic-link/verify", get(magic::verify_magic_link))
         .route("/api/auth/email-entry", post(email_entry::request_entry))

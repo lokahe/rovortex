@@ -31,6 +31,8 @@ const SECRET_KEYS: &[&str] = &[
     "RESEND_API_KEY",
     "OAUTH_GITHUB_CLIENT_SECRET",
     "OAUTH_GOOGLE_CLIENT_SECRET",
+    "OAUTH_MICROSOFT_CLIENT_SECRET",
+    "OAUTH_DISCORD_CLIENT_SECRET",
 ];
 /// 脱敏占位符；PUT 回传该值 = 用户没改，保留磁盘原值。
 pub const REDACTED: &str = "••••••••（未修改）";
@@ -51,6 +53,16 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
     ),
     ("OAUTH_GOOGLE_CLIENT_ID", "Google OAuth Client ID"),
     ("OAUTH_GOOGLE_CLIENT_SECRET", "Google OAuth Client Secret"),
+    (
+        "OAUTH_MICROSOFT_CLIENT_ID",
+        "Microsoft OAuth Client ID（Azure 应用）",
+    ),
+    (
+        "OAUTH_MICROSOFT_CLIENT_SECRET",
+        "Microsoft OAuth Client Secret",
+    ),
+    ("OAUTH_DISCORD_CLIENT_ID", "Discord OAuth Client ID"),
+    ("OAUTH_DISCORD_CLIENT_SECRET", "Discord OAuth Client Secret"),
     (
         "ROVORTEX_ADMIN_EMAILS",
         "管理员邮箱名单（逗号分隔；启动时提升 is_admin）",
@@ -87,6 +99,8 @@ pub const KEY_GROUPS: &[(&str, &str)] = &[
     ("RESEND_API_KEY", "安全凭据"),
     ("OAUTH_GITHUB_CLIENT_SECRET", "安全凭据"),
     ("OAUTH_GOOGLE_CLIENT_SECRET", "安全凭据"),
+    ("OAUTH_MICROSOFT_CLIENT_SECRET", "安全凭据"),
+    ("OAUTH_DISCORD_CLIENT_SECRET", "安全凭据"),
     // ── 邮件 ──
     ("ROVORTEX_MAIL_FROM", "邮件"),
     ("ROVORTEX_VERIFY_URL_BASE", "邮件"),
@@ -100,6 +114,8 @@ pub const KEY_GROUPS: &[(&str, &str)] = &[
     // ── OAuth 登录 ──
     ("OAUTH_GITHUB_CLIENT_ID", "OAuth 登录"),
     ("OAUTH_GOOGLE_CLIENT_ID", "OAuth 登录"),
+    ("OAUTH_MICROSOFT_CLIENT_ID", "OAuth 登录"),
+    ("OAUTH_DISCORD_CLIENT_ID", "OAuth 登录"),
     // ── 会话与账号 ──
     ("ROVORTEX_REFRESH_TTL_DAYS", "会话与账号"),
     ("ROVORTEX_EMAIL_VERIFICATION_TTL_MINS", "会话与账号"),
@@ -149,6 +165,10 @@ const WIRED_KEYS: &[&str] = &[
     "OAUTH_GITHUB_CLIENT_SECRET",
     "OAUTH_GOOGLE_CLIENT_ID",
     "OAUTH_GOOGLE_CLIENT_SECRET",
+    "OAUTH_MICROSOFT_CLIENT_ID",
+    "OAUTH_MICROSOFT_CLIENT_SECRET",
+    "OAUTH_DISCORD_CLIENT_ID",
+    "OAUTH_DISCORD_CLIENT_SECRET",
     "ROVORTEX_ADMIN_EMAILS",
     "ROVORTEX_CORS_ORIGINS",
     "ROVORTEX_LOGIN_MAX_FAILURES",

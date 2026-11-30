@@ -26,6 +26,10 @@ struct Config {
     oauth_github: Option<(String, String)>,
     /// Google OAuth Client 凭据；两者都配置时才启用 Google 登录路由。
     oauth_google: Option<(String, String)>,
+    /// Microsoft OAuth Client 凭据；两者都配置时才启用 Microsoft 登录路由。
+    oauth_microsoft: Option<(String, String)>,
+    /// Discord OAuth App 凭据；两者都配置时才启用 Discord 登录路由。
+    oauth_discord: Option<(String, String)>,
     /// 验证邮件里确认链接的前缀。
     verify_url_base: String,
     /// 逗号分隔的管理员邮箱名单；启动时对已有账号提升 is_admin。
@@ -70,6 +74,28 @@ impl Config {
                 (Some(id), Some(secret)) => Some((id, secret)),
                 _ => None,
             },
+            oauth_microsoft: match (
+                std::env::var("OAUTH_MICROSOFT_CLIENT_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                std::env::var("OAUTH_MICROSOFT_CLIENT_SECRET")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ) {
+                (Some(id), Some(secret)) => Some((id, secret)),
+                _ => None,
+            },
+            oauth_discord: match (
+                std::env::var("OAUTH_DISCORD_CLIENT_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                std::env::var("OAUTH_DISCORD_CLIENT_SECRET")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ) {
+                (Some(id), Some(secret)) => Some((id, secret)),
+                _ => None,
+            },
             verify_url_base: std::env::var("ROVORTEX_VERIFY_URL_BASE")
                 .unwrap_or_else(|_| "http://localhost:8080".to_string()),
             admin_emails: std::env::var("ROVORTEX_ADMIN_EMAILS")
@@ -95,6 +121,10 @@ pub struct AppState {
     pub oauth_github: Option<crate::routes::oauth::GithubOAuthConfig>,
     /// Google OAuth Client 凭据；None = 未配置，路由返回 404。
     pub oauth_google: Option<crate::routes::oauth::GoogleOAuthConfig>,
+    /// Microsoft OAuth Client 凭据；None = 未配置，路由返回 404。
+    pub oauth_microsoft: Option<crate::routes::oauth::MicrosoftOAuthConfig>,
+    /// Discord OAuth App 凭据；None = 未配置，路由返回 404。
+    pub oauth_discord: Option<crate::routes::oauth::DiscordOAuthConfig>,
     /// 管理端数据库浏览（只读旁路的业务层抽象，不再暴露裸连接池）。
     pub db_browser: Arc<dyn DbBrowser>,
     /// 审计日志仓储（admin db 增删改的证据链写入点）。
@@ -131,6 +161,8 @@ impl AppState {
             log_buffer: crate::log_buffer::LogBuffer::new(16),
             oauth_github: None,
             oauth_google: None,
+            oauth_microsoft: None,
+            oauth_discord: None,
             db_browser: Arc::new(NullRepo),
             audit: Arc::new(NullRepo),
             mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
@@ -172,6 +204,8 @@ impl AppState {
             log_buffer: crate::log_buffer::LogBuffer::new(16),
             oauth_github: None,
             oauth_google: None,
+            oauth_microsoft: None,
+            oauth_discord: None,
             db_browser: Arc::new(NullRepo),
             audit: Arc::new(NullRepo),
             mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
@@ -261,6 +295,18 @@ impl AppState {
             }),
             oauth_google: config.oauth_google.map(|(client_id, client_secret)| {
                 crate::routes::oauth::GoogleOAuthConfig {
+                    client_id,
+                    client_secret,
+                }
+            }),
+            oauth_microsoft: config.oauth_microsoft.map(|(client_id, client_secret)| {
+                crate::routes::oauth::MicrosoftOAuthConfig {
+                    client_id,
+                    client_secret,
+                }
+            }),
+            oauth_discord: config.oauth_discord.map(|(client_id, client_secret)| {
+                crate::routes::oauth::DiscordOAuthConfig {
                     client_id,
                     client_secret,
                 }
