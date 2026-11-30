@@ -31,7 +31,8 @@ RUN cargo build --release --locked --package rovortex-gateway-api
 # ---- 运行阶段 ----
 FROM debian:bookworm-slim AS runtime
 
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+# curl 供 compose healthcheck 探测 /ready（issue #19）；ca-certificates 供 HTTPS OAuth 回调
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

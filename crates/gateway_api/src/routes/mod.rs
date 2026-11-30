@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health::handler))
+        .route("/ready", get(health::ready))
         .route("/metrics", get(metrics::handler))
         // admin SPA（rust-embed；未构建 dist 时 503）
         .route("/admin", get(admin_web::admin_root))

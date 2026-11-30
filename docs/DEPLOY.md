@@ -226,7 +226,19 @@ docker compose up -d --no-build   # compose 检测镜像变化，只重建应用
 ```
 
 数据在 `pgdata` 卷里，应用容器重建不影响；PG 镜像没变不用重传。
-注意：`up -d` 替换容器瞬间有几秒不可用（无就绪探针），量大了再加 healthcheck 做零停机。
+注意：`up -d` 替换容器瞬间有几秒不可用（单实例下无零停机滚动，见 issue #19 处置）；
+健康状态以 `docker compose ps` 的 `healthy` 为准（healthcheck 探 /ready）。
+
+## 健康探针语义（issue #19）
+
+| 端点 | 语义 | 判定 | 用途 |
+|---|---|---|---|
+| `GET /health` | **liveness**（进程存活） | 纯进程响应，**不查任何依赖** | 进程 hang/退出检测；DB 故障**不会**让它失败——依赖故障不该重启进程 |
+| `GET /ready` | **readiness**（能否接流量） | DB 连接池执行 `SELECT 1`；200=就绪 / 503=未就绪 | compose healthcheck 指向此端点；`docker compose ps` 显示 healthy/starting |
+
+- DB 短暂不可用时：/health 仍 200（进程活着），/ready 503（不该接新流量）——这正是二者分离的意义。
+- compose healthcheck：`curl /ready`，30s 间隔 ×3 次失败；`start_period: 10s` 覆盖启动期。
+- 部署验证：`docker compose ps` 应看到 rovortex 为 `Up (healthy)`；外部入口验证用 `curl https://api.lokahe.top:8443/health`。
 
 ## 服务器常用运维命令
 
@@ -262,7 +274,7 @@ docker image prune -a              # 清理无用镜像（磁盘紧张时）
 ## 已知限制 / 后续待办
 
 - [ ] `.env` 里是临时密码 `RovortexT3mp!2026`，需换正式强密码
-- [ ] 无零停机部署（替换容器有几秒中断）
+- [ ] 无零停机部署（替换容器有几秒中断；单实例下无解，readiness 探针已就位——见「健康探针语义」）
 - [ ] 单机部署无自动恢复（容器崩了靠 restart: unless-stopped，机器挂了要手动）
 - [ ] cloud-01 安装 rovortex-restart.path（issue #18 上线时；见第 6.6 步）
 

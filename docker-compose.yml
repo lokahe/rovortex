@@ -62,6 +62,14 @@ services:
     depends_on:
       pg:
         condition: service_healthy
+    # readiness 探针（issue #19）：SELECT 1 探 DB；liveness 无独立探针——
+    # 容器进程退出由 restart: unless-stopped 兜底，依赖故障不应重启进程。
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/ready || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
 volumes:

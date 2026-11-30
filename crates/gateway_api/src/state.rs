@@ -107,6 +107,8 @@ pub struct AppState {
     pub jobs: Arc<Vec<Arc<crate::jobs::JobHandle>>>,
     /// 注册验证码确认尝试限流（6 位码爆破防线）。
     pub confirm_code_limiter: Arc<crate::routes::signup::ConfirmCodeLimiter>,
+    /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
+    pub db_pool: Option<PgPool>,
 }
 
 impl AppState {
@@ -137,6 +139,48 @@ impl AppState {
             settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
             jobs: Arc::new(Vec::new()),
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: None,
+        }
+    }
+
+    /// 测试专用（不触达 users 业务）：/ready 探针单测用——db_pool=None 断言 503。
+    #[cfg(test)]
+    pub fn for_guard_test_stub_users() -> Self {
+        use test_support::*;
+
+        Self {
+            users: Arc::new(UserService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                "http://localhost:8080".to_string(),
+            )),
+            admin: Arc::new(AdminService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+            )),
+            tokens: Arc::new(rovortex_users::TokenSigner::new(
+                "test-secret-key-at-least-32-chars-long!!",
+            )),
+            metrics: Arc::new(crate::metrics::Metrics::new()),
+            log_buffer: crate::log_buffer::LogBuffer::new(16),
+            oauth_github: None,
+            oauth_google: None,
+            db_browser: Arc::new(NullRepo),
+            audit: Arc::new(NullRepo),
+            mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
+                crate::config::mail_rate_limit_config(),
+            )),
+            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            jobs: Arc::new(Vec::new()),
+            confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: None,
         }
     }
 
@@ -229,6 +273,7 @@ impl AppState {
             settings,
             jobs,
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: Some(pool.clone()),
         }
     }
 }
