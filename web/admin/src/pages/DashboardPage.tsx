@@ -57,7 +57,7 @@ function LineChart({ points, errors }: { points: Point[]; errors: boolean }) {
     new Date(ts * 1000).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 
   const gridYs = [0, 0.5, 1].map((f) => P.t + ih - f * ih)
-  const gridVals = [max, max / 2, 0]
+  const gridVals = [0, max / 2, max]
 
   return (
     <div style={{ position: 'relative' }}>
