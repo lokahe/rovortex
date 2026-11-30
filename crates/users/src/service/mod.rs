@@ -209,11 +209,21 @@ impl UserService {
         }
     }
 
-    /// 暴露仓储给表现层做按 id 的资料读取（受鉴权保护，如 require_admin / users_me）。
+    /// 按 id 查回用户（受鉴权保护的资料读取，如 GET /me、改用户名回读）。
+    /// 表现层经此获取完整实体，不直触仓储（issue #20）。
+    pub async fn get_profile(&self, user_id: Uuid) -> Result<User, UserError> {
+        self.repo
+            .find_by_id(user_id)
+            .await?
+            .ok_or(UserError::UserNotFound)
+    }
+
+    /// 测试专用：种数据/断言需要直接查仓储。cfg(test) 保证生产路径
+    /// （gateway_api）拿不到仓储句柄——跨层访问在编译期被挡（issue #20）。
+    #[cfg(test)]
     pub fn repository(&self) -> Arc<dyn UserRepository> {
         Arc::clone(&self.repo)
     }
-
     /// 业务时序参数只读视图（如 cron 任务复用 deletion_grace_days，避免双数据源）。
     pub fn config(&self) -> &UserServiceConfig {
         &self.config
