@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Dropdown, Form, Input, Modal, Popconfirm, Space, Switch, Table, Tabs, Tag, Typography } from 'antd'
+import { Button, Card, Checkbox, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Space, Switch, Table, Tabs, Tag, Typography } from 'antd'
 import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import type { FilterValue, SorterResult } from 'antd/es/table/interface'
 import { useCallback, useEffect, useState } from 'react'
@@ -103,7 +103,7 @@ export default function DbPage() {
   const [loading, setLoading] = useState(false)
   /** 用户手动打开的列（叠加在 HIDDEN_BY_DEFAULT 之上）；切表时重置。 */
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
-  /** 表结构卡片展开状态（默认收起）；切表保持——结构信息各表都有用。 */
+  /** 表结构侧边栏（左侧弹出，默认关）；切表保持开关状态，内容随 active 表变。 */
   const [schemaOpen, setSchemaOpen] = useState(false)
   /** 手动拖出的列宽（列名 → px）；切表时重置。 */
   const [colWidths, setColWidths] = useState<Record<string, number>>({})
@@ -344,52 +344,11 @@ export default function DbPage() {
           label: `${t.name} (${t.rows})`,
         }))}
       />
-      <Card
-        size="small"
-        style={{ marginBottom: 16 }}
-        styles={{ body: { padding: schemaOpen ? '12px 24px' : '6px 24px' } }}
-        title={
-          <span
-            onClick={() => setSchemaOpen((v) => !v)}
-            style={{ cursor: 'pointer', userSelect: 'none', fontSize: 13, fontWeight: 400 }}
-          >
-            <TableOutlined style={{ marginRight: 6 }} />
-            {active} 表结构（{data?.columns.length ?? 0} 列）
-            <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-              {schemaOpen ? '点击收起' : '点击展开'}
-            </Typography.Text>
-          </span>
-        }
-      >
-        {schemaOpen && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px' }}>
-            {(data?.columns ?? []).map((c) => (
-              <Space key={c.name} size={6} style={{ minWidth: 220 }}>
-                <Typography.Text code style={{ fontSize: 12 }}>
-                  {c.name}
-                </Typography.Text>
-                <Tag color={TYPE_COLORS[c.data_type]} style={{ fontSize: 10, lineHeight: '16px' }}>
-                  {c.data_type}
-                </Tag>
-                {NOT_NULL_COLUMNS[active ?? '']?.has(c.name) ? (
-                  <Tag style={{ fontSize: 10, lineHeight: '16px' }}>NOT NULL</Tag>
-                ) : (
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                    可空
-                  </Typography.Text>
-                )}
-                {HIDDEN_BY_DEFAULT.has(c.name) && (
-                  <Tag color="warning" style={{ fontSize: 10, lineHeight: '16px' }}>
-                    默认隐藏
-                  </Tag>
-                )}
-              </Space>
-            ))}
-          </div>
-        )}
-      </Card>
       <Card>
         <Space style={{ marginBottom: 16 }} wrap>
+          <Button icon={<TableOutlined />} onClick={() => setSchemaOpen(true)}>
+            表结构
+          </Button>
           <Input.Search
             placeholder="全字段搜索（对当前表所有列做模糊匹配）"
             allowClear
@@ -480,6 +439,47 @@ export default function DbPage() {
             ))}
           </Form>
         </Modal>
+        <Drawer
+          open={schemaOpen}
+          onClose={() => setSchemaOpen(false)}
+          title={
+            <span>
+              <TableOutlined style={{ marginRight: 6 }} />
+              {active} 表结构
+              <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                {data?.columns.length ?? 0} 列
+              </Typography.Text>
+            </span>
+          }
+          placement="left"
+          width={320}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {(data?.columns ?? []).map((c, i) => (
+              <div key={c.name}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {i === 0 && <Tag color="gold" style={{ fontSize: 10, lineHeight: '16px' }}>PK</Tag>}
+                  <Typography.Text code style={{ fontSize: 12 }}>
+                    {c.name}
+                  </Typography.Text>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
+                  <Tag color={TYPE_COLORS[c.data_type]} style={{ fontSize: 10, lineHeight: '16px' }}>
+                    {c.data_type}
+                  </Tag>
+                  {NOT_NULL_COLUMNS[active ?? '']?.has(c.name) ? (
+                    <Tag style={{ fontSize: 10, lineHeight: '16px' }}>NOT NULL</Tag>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>可空</Typography.Text>
+                  )}
+                  {HIDDEN_BY_DEFAULT.has(c.name) && (
+                    <Tag color="warning" style={{ fontSize: 10, lineHeight: '16px' }}>默认隐藏</Tag>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Drawer>
       </Card>
     </>
   )

@@ -38,14 +38,15 @@ function Shell({ children }: { children: React.ReactNode }) {
     : ['dashboard']
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Sider theme="dark" width={200}>
+    <Layout style={{ height: '100vh', overflow: 'hidden' }}>
+      <Layout.Sider theme="dark" width={200} collapsible defaultCollapsed={false}>
         <div
           style={{
             color: '#fff',
             padding: '18px 16px',
             fontWeight: 600,
             fontSize: 16,
+            whiteSpace: 'nowrap',
           }}
         >
           Rovortex Admin
@@ -68,7 +69,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           theme="dark"
           mode="inline"
           selectable={false}
-          style={{ position: 'absolute', bottom: 48, width: 200 }}
+          style={{ position: 'absolute', bottom: 48, width: '100%' }}
           items={[{ key: 'logout', icon: <LogoutOutlined />, label: '退出登录' }]}
           onClick={() => {
             tokens.clear()
@@ -79,7 +80,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           style={{
             position: 'absolute',
             bottom: 0,
-            width: 200,
+            width: '100%',
             padding: '12px 16px',
             display: 'flex',
             alignItems: 'center',
@@ -90,7 +91,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <Switch size="small" checked={mode === 'dark'} onChange={toggle} />
         </div>
       </Layout.Sider>
-      <Layout.Content style={{ padding: 24 }}>{children}</Layout.Content>
+      <Layout.Content style={{ padding: 24, overflowY: 'auto' }}>{children}</Layout.Content>
     </Layout>
   )
 }
