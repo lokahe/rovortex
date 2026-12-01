@@ -56,6 +56,9 @@ jobs:
           GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
         with:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
+          # 锁 0.69.0：0.70.0+ 的 git 安全加固漏配 allowUnsafeConfigPaths，
+          # 装 Git 扩展直接失败（上游 issue #30416，修复 PR #30459 未合并）。
+          gemini_cli_version: '0.69.0'
           github_pr_number: '${{ github.event.pull_request.number }}'
           workflow_name: 'gemini-review'
           settings: |-
