@@ -1548,6 +1548,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "infra_mail",
+ "jsonwebtoken",
  "rand_core 0.6.4",
  "reqwest",
  "rovortex-users",

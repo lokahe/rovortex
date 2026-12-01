@@ -22,6 +22,7 @@ chrono.workspace = true
 async-trait.workspace = true
 reqwest.workspace = true
 base64.workspace = true
+jsonwebtoken.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
 # admin SPA 嵌入（web/admin 构建产物）；interpolate 让 folder 支持 $ENV_VAR
 rust-embed = { version = "8", optional = true, features = ["interpolate-folder-path"] }

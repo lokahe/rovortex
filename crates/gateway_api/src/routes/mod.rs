@@ -124,6 +124,10 @@ pub fn router(state: AppState) -> Router {
             "/api/auth/oauth/google/callback",
             get(oauth::google_callback),
         )
+        .route(
+            "/api/auth/oauth/google/id-token",
+            post(oauth::google_id_token),
+        )
         .route("/api/auth/oauth/microsoft", get(oauth::microsoft_authorize))
         .route(
             "/api/auth/oauth/microsoft/callback",
