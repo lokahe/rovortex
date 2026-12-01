@@ -60,8 +60,8 @@ jobs:
           # 锁 0.69.0：0.70.0+ 的 git 安全加固漏配 allowUnsafeConfigPaths，
           # 装 Git 扩展直接失败（上游 issue #30416，修复 PR #30459 未合并）。
           gemini_cli_version: '0.69.0'
-          # pro 高峰期常年 503，flash 免费池宽松得多。
-          gemini_model: 'gemini-2.5-flash'
+          # 2.5 系列对新 API key 已下线（404 引导换 3.8）；pro 高峰期又常年 503。
+          gemini_model: 'gemini-3.8-flash'
           github_pr_number: '${{ github.event.pull_request.number }}'
           workflow_name: 'gemini-review'
           settings: |-
