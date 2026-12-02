@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::audit::{AuditAction, AuditRepository};
+use rovortex_common::audit::{AuditAction, AuditRepository};
 use crate::domain::{User, UserError};
 use crate::oauth_identity::OauthIdentityRepository;
 use crate::refresh_token::RefreshTokenRepository;
@@ -23,7 +23,7 @@ pub const ACTIVE_STATUS: i16 = 0;
 pub struct UserDetail {
     pub user: User,
     pub identities: Vec<crate::oauth_identity::ExternalIdentity>,
-    pub audit_logs: Vec<crate::audit::AuditEntry>,
+    pub audit_logs: Vec<rovortex_common::audit::AuditEntry>,
 }
 
 /// 用户列表分页结果。
@@ -157,7 +157,7 @@ impl AdminService {
             .await?
             .ok_or(UserError::UserNotFound)?;
         let revoked = self.refresh.revoke_all_for_user(user_id).await?;
-        let entry = crate::audit::NewAuditLog {
+        let entry = rovortex_common::audit::NewAuditLog {
             user_id: Some(user_id),
             action: AuditAction::AdminForceLogout,
             detail: format!("revoked={revoked}"),

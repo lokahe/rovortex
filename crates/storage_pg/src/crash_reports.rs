@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use rovortex_users::crash_report::{
+use rovortex_monitor::crash_report::{
     CrashReportRepository, CrashReportSummary, NewCrashReport,
 };
 

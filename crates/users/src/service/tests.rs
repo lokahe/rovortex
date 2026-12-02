@@ -294,7 +294,7 @@ impl MailSender for TestMailSender {
         to: &str,
         subject: &str,
         html: &str,
-    ) -> Result<(), crate::mail::MailError> {
+    ) -> Result<(), rovortex_common::mail::MailError> {
         self.sent
             .lock()
             .unwrap()
@@ -636,7 +636,7 @@ struct TestAuditRepository {
 
 #[async_trait::async_trait]
 impl AuditRepository for TestAuditRepository {
-    async fn append(&self, entry: NewAuditLog) -> Result<(), UserError> {
+    async fn append(&self, entry: NewAuditLog) -> Result<(), rovortex_common::AuditError> {
         self.events
             .lock()
             .unwrap()
@@ -648,7 +648,7 @@ impl AuditRepository for TestAuditRepository {
         &self,
         _user_id: Uuid,
         _limit: i64,
-    ) -> Result<Vec<crate::audit::AuditEntry>, UserError> {
+    ) -> Result<Vec<rovortex_common::audit::AuditEntry>, rovortex_common::AuditError> {
         Ok(Vec::new())
     }
 }
@@ -766,7 +766,7 @@ struct NoopLoginGuard;
 
 #[async_trait::async_trait]
 impl LoginGuard for NoopLoginGuard {
-    async fn check(&self, _key: &str) -> Result<(), UserError> {
+    async fn check(&self, _key: &str) -> Result<(), rovortex_common::LoginGuardError> {
         Ok(())
     }
     async fn record_failure(&self, _key: &str) {}
@@ -793,9 +793,9 @@ impl CountingGuard {
 
 #[async_trait::async_trait]
 impl LoginGuard for CountingGuard {
-    async fn check(&self, key: &str) -> Result<(), UserError> {
+    async fn check(&self, key: &str) -> Result<(), rovortex_common::LoginGuardError> {
         if self.failures(key) >= self.threshold {
-            Err(UserError::TooManyAttempts)
+            Err(rovortex_common::LoginGuardError::TooManyAttempts)
         } else {
             Ok(())
         }
@@ -3365,7 +3365,7 @@ async fn entry_wrong_password_counts_toward_shared_guard() {
     .await
     .unwrap();
 
-    let key = crate::rate_limit::guard_key("9.9.9.9", "quentin@example.com");
+    let key = rovortex_common::login_guard::guard_key("9.9.9.9", "quentin@example.com");
     svc.request_email_entry(
         "quentin@example.com",
         "bad1",

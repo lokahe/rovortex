@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use serde::Serialize;
 
-use rovortex_users::{MailError, MailSender};
+use rovortex_common::{MailError, MailSender};
 
 const API_ENDPOINT: &str = "https://api.resend.com/emails";
 

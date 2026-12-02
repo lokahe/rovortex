@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::routes::auth::AdminUser;
 use crate::state::AppState;
-use rovortex_users::audit::{AuditAction, NewAuditLog};
+use rovortex_common::{AuditAction, NewAuditLog};
 use rovortex_users::db_browse::{
     BrowseParams, DbBrowseError, RowWrite, default_sort, resolve_sort_column, resolve_table,
     resolve_writable_columns,

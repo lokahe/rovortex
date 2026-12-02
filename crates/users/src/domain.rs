@@ -92,6 +92,21 @@ pub enum UserError {
     Hashing(String),
 }
 
+/// 横切契约错误 → 领域错误映射：调用方（service/admin）的签名仍统一返回
+/// `UserError`，对网关层错误面保持不变。
+impl From<rovortex_common::AuditError> for UserError {
+    fn from(e: rovortex_common::AuditError) -> Self {
+        // 审计写失败在业务层只记日志不阻断；读失败（admin 详情）按内部错误上报。
+        UserError::Hashing(e.to_string())
+    }
+}
+
+impl From<rovortex_common::LoginGuardError> for UserError {
+    fn from(_: rovortex_common::LoginGuardError) -> Self {
+        UserError::TooManyAttempts
+    }
+}
+
 /// 用户名规则：3-32 字符；字母开头；仅含字母 / 数字 / 下划线。
 pub fn validate_username(name: &str) -> Result<(), UserError> {
     let len = name.chars().count();

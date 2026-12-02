@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rovortex_users::{NewCrashReport, fingerprint_of};
+use rovortex_monitor::{NewCrashReport, fingerprint_of};
 
 use crate::error::ApiError;
 use crate::routes::users::client_ip;
@@ -114,7 +114,7 @@ pub async fn report(
     let user_id = bearer_user_id(&headers, &state);
 
     let (app_name, app_version) =
-        rovortex_users::extract_app_summary(&req.payload);
+        rovortex_monitor::extract_app_summary(&req.payload);
     let report = NewCrashReport {
         fingerprint: fingerprint_of(&req.payload),
         payload: req.payload.clone(),

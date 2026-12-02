@@ -9,7 +9,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use rovortex_users::audit::NewAuditLog;
+use rovortex_common::NewAuditLog;
 use rovortex_users::db_browse::{
     BROWSABLE_TABLES, BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, RowWrite, TableSummary,
 };

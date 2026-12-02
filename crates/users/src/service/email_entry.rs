@@ -7,11 +7,11 @@
 use uuid::Uuid;
 
 use super::{Session, SessionContext, UserService, hash_refresh_token};
-use crate::audit::AuditAction;
+use rovortex_common::audit::AuditAction;
 use crate::domain::{UserError, validate_email};
 use crate::email_verification::{NewEmailVerification, VerificationPurpose};
 use crate::password::{hash_password, verify_password};
-use crate::rate_limit::guard_key;
+use rovortex_common::login_guard::guard_key;
 
 impl UserService {
     /// 统一入口 request：

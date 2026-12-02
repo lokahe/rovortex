@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use super::{ProfilePatch, Session, SessionContext, SessionView, UserService};
-use crate::audit::AuditAction;
+use rovortex_common::audit::AuditAction;
 use crate::domain::{NewUser, User, UserError, validate_email};
 use crate::oauth_identity::{ExternalIdentity, ExternalProfile, NewExternalIdentity};
 use crate::password::hash_password;

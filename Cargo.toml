@@ -1,7 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/common",
     "crates/users",
+    "crates/monitor",
     "crates/gateway_api",
     "crates/storage_pg",
     "crates/infra_mail",
@@ -15,6 +17,8 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # ---- 内部 crate（组合根使用）----
 rovortex-users = { path = "crates/users" }
+rovortex-common = { path = "crates/common" }
+rovortex-monitor = { path = "crates/monitor" }
 
 # ---- Web 框架与运行时 ----
 axum = "0.8"

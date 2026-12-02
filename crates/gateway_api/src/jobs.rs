@@ -19,7 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rovortex_users::{AppSettings, AuditRepository, UserService};
+use rovortex_common::{AppSettings, AuditRepository};
+use rovortex_users::UserService;
 use tokio::sync::Mutex;
 
 /// 任务运行所需的依赖切片。
@@ -226,9 +227,9 @@ fn defs() -> Vec<JobDef> {
                     if n > 0 {
                         let _ = ctx
                             .audit
-                            .append(rovortex_users::NewAuditLog {
+                            .append(rovortex_common::NewAuditLog {
                                 user_id: None,
-                                action: rovortex_users::AuditAction::AccountsPurged,
+                                action: rovortex_common::AuditAction::AccountsPurged,
                                 detail: format!("count={n} grace_days={days}"),
                                 client_ip: String::new(),
                             })

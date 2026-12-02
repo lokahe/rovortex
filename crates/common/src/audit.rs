@@ -1,9 +1,17 @@
 //! 审计日志仓储抽象。
 //!
 //! 只追加。失败也记（login_failure），构成安全事件证据链。
+//! 横切契约：users / admin / 未来各业务模块共用同一审计流。
 
 use async_trait::async_trait;
 use uuid::Uuid;
+
+/// 审计错误：独立于任何业务域的错误类型（原寄居 UserError::Hashing，拆分时归正）。
+#[derive(Debug, thiserror::Error)]
+pub enum AuditError {
+    #[error("audit storage error: {0}")]
+    Storage(String),
+}
 
 /// 审计动作枚举：写库前归一成稳定字符串，避免各处手滑拼错。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,14 +98,14 @@ pub struct NewAuditLog {
 #[async_trait]
 pub trait AuditRepository: Send + Sync {
     /// 写入失败不应影响主流程：实现方需吞掉并只记日志。
-    async fn append(&self, entry: NewAuditLog) -> Result<(), crate::domain::UserError>;
+    async fn append(&self, entry: NewAuditLog) -> Result<(), AuditError>;
 
     /// 按用户读最近审计记录（admin 详情页），新→旧排列。
     async fn list_for_user(
         &self,
         user_id: Uuid,
         limit: i64,
-    ) -> Result<Vec<AuditEntry>, crate::domain::UserError>;
+    ) -> Result<Vec<AuditEntry>, AuditError>;
 }
 
 /// 审计读取视图：动作的稳定字符串形式 + 上下文。

@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 rovortex-users.workspace = true
+rovortex-common.workspace = true
+rovortex-monitor.workspace = true
 storage_pg = { path = "../storage_pg" }
 infra_mail = { path = "../infra_mail" }
 

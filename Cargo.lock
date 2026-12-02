@@ -919,6 +919,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "reqwest",
+ "rovortex-common",
  "rovortex-users",
  "serde",
 ]
@@ -1539,6 +1540,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rovortex-common"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rovortex-gateway-api"
 version = "0.1.0"
 dependencies = [
@@ -1551,6 +1566,8 @@ dependencies = [
  "jsonwebtoken",
  "rand_core 0.6.4",
  "reqwest",
+ "rovortex-common",
+ "rovortex-monitor",
  "rovortex-users",
  "rust-embed",
  "serde",
@@ -1567,6 +1584,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rovortex-monitor"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rovortex-common",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+]
+
+[[package]]
 name = "rovortex-users"
 version = "0.1.0"
 dependencies = [
@@ -1576,6 +1606,7 @@ dependencies = [
  "chrono",
  "jsonwebtoken",
  "rand_core 0.6.4",
+ "rovortex-common",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2131,6 +2162,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "rovortex-common",
+ "rovortex-monitor",
  "rovortex-users",
  "serde_json",
  "sqlx",

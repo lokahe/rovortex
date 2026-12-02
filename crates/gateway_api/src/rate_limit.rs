@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rovortex_users::{LoginGuard, UserError};
+use rovortex_common::{LoginGuard, LoginGuardError};
 
 /// 登录限流参数（值对象；环境读取在 config.rs）。
 pub struct LoginGuardConfig {
@@ -63,12 +63,12 @@ struct Entry {
 
 #[async_trait::async_trait]
 impl LoginGuard for InMemoryLoginGuard {
-    async fn check(&self, key: &str) -> Result<(), UserError> {
+    async fn check(&self, key: &str) -> Result<(), LoginGuardError> {
         let mut entries = self.entries.lock().unwrap();
         let locked = entries.get(key).and_then(|e| self.locked_until(e));
         if let Some(until) = locked {
             if until > Instant::now() {
-                return Err(UserError::TooManyAttempts);
+                return Err(LoginGuardError::TooManyAttempts);
             }
             // 锁定窗口已过：这轮惩罚结束。计数视为清零重新起算，
             // 而不是"窗口外再失败 1 次立即再锁"。
@@ -112,7 +112,7 @@ mod tests {
         }
         assert!(matches!(
             g.check("k").await,
-            Err(UserError::TooManyAttempts)
+            Err(LoginGuardError::TooManyAttempts)
         ));
         // 其他 key 不受影响
         assert!(g.check("other").await.is_ok());
@@ -131,7 +131,7 @@ mod tests {
         g.record_failure("k").await;
         assert!(matches!(
             g.check("k").await,
-            Err(UserError::TooManyAttempts)
+            Err(LoginGuardError::TooManyAttempts)
         ));
     }
 
@@ -153,7 +153,7 @@ mod tests {
         g.record_failure("k").await;
         assert!(matches!(
             g.check("k").await,
-            Err(UserError::TooManyAttempts)
+            Err(LoginGuardError::TooManyAttempts)
         ));
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(g.check("k").await.is_ok());
@@ -163,7 +163,7 @@ mod tests {
         g.record_failure("k").await;
         assert!(matches!(
             g.check("k").await,
-            Err(UserError::TooManyAttempts)
+            Err(LoginGuardError::TooManyAttempts)
         ));
     }
 }

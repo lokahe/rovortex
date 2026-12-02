@@ -5,6 +5,9 @@
 //!
 //! 指纹 = payload 原文 SHA-256 hex。服务端去重保证同一崩溃现场只存一份；
 //! 客户端侧（rustkv HttpReporter）拿 200/409 都视为已上报，清遗言区。
+//!
+//! 归属：monitor 模块（客户端可观测性数据面）——崩溃报告与用户域无关，
+//! user_id 只是可选关联字段。
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};

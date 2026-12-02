@@ -128,17 +128,17 @@ pub struct AppState {
     /// 管理端数据库浏览（只读旁路的业务层抽象，不再暴露裸连接池）。
     pub db_browser: Arc<dyn DbBrowser>,
     /// 审计日志仓储（admin db 增删改的证据链写入点）。
-    pub audit: Arc<dyn rovortex_users::AuditRepository>,
+    pub audit: Arc<dyn rovortex_common::AuditRepository>,
     /// 发信频率限制（magic link / 找回密码 / 注销恢复共用一个实例）。
     pub mail_limiter: Arc<crate::mail_rate_limit::MailRateLimiter>,
     /// 运行期键值设置（任务开关/参数；内存缓存 + PG 持久化）。
-    pub settings: Arc<rovortex_users::AppSettings>,
+    pub settings: Arc<rovortex_common::AppSettings>,
     /// 定时任务句柄（管理端点读写状态；spawn_all 启动循环）。
     pub jobs: Arc<Vec<Arc<crate::jobs::JobHandle>>>,
     /// 注册验证码确认尝试限流（6 位码爆破防线）。
     pub confirm_code_limiter: Arc<crate::routes::signup::ConfirmCodeLimiter>,
     /// 崩溃报告仓储（POST /api/crash 接收 rustkv 遗言上报）。
-    pub crash_reports: Arc<dyn rovortex_users::CrashReportRepository>,
+    pub crash_reports: Arc<dyn rovortex_monitor::CrashReportRepository>,
     /// 崩溃上报限流（每 IP 防崩溃风暴打爆库）。
     pub crash_limiter: Arc<crate::routes::crash::CrashRateLimiter>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
@@ -172,7 +172,7 @@ impl AppState {
             mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
                 crate::config::mail_rate_limit_config(),
             )),
-            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            settings: Arc::new(rovortex_common::AppSettings::in_memory_for_test()),
             jobs: Arc::new(Vec::new()),
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
@@ -217,7 +217,7 @@ impl AppState {
             mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
                 crate::config::mail_rate_limit_config(),
             )),
-            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            settings: Arc::new(rovortex_common::AppSettings::in_memory_for_test()),
             jobs: Arc::new(Vec::new()),
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
@@ -239,7 +239,7 @@ impl AppState {
         let identity_repo = Arc::new(PgOauthIdentityRepository::from_pool(pool.clone()));
 
         // 邮件发送：有 RESEND_API_KEY 用 Resend；没有则退化为日志（本地开发）。
-        let mail: Arc<dyn rovortex_users::MailSender> = match &config.resend_api_key {
+        let mail: Arc<dyn rovortex_common::MailSender> = match &config.resend_api_key {
             Some(key) => Arc::new(ResendSender::new(key, &config.mail_from)),
             None => Arc::new(LogMailSender),
         };
@@ -273,7 +273,7 @@ impl AppState {
         }
 
         // 运行期设置：load_all 回填缓存（迁移 0012 建表）。
-        let settings = match rovortex_users::AppSettings::load(Arc::new(
+        let settings = match rovortex_common::AppSettings::load(Arc::new(
             PgSettingsStore::from_pool(pool.clone()),
         ))
         .await
@@ -338,13 +338,13 @@ impl AppState {
 struct LogMailSender;
 
 #[async_trait::async_trait]
-impl rovortex_users::MailSender for LogMailSender {
+impl rovortex_common::MailSender for LogMailSender {
     async fn send(
         &self,
         to: &str,
         subject: &str,
         html: &str,
-    ) -> Result<(), rovortex_users::MailError> {
+    ) -> Result<(), rovortex_common::MailError> {
         tracing::warn!(
             to,
             subject,
@@ -381,9 +381,10 @@ impl Default for AppState {
 #[cfg(test)]
 pub(crate) mod test_support {
     use async_trait::async_trait;
+    use rovortex_common::{AuditError, AuditRepository, LoginGuard, LoginGuardError, MailError, MailSender, NewAuditLog};
     use rovortex_users::{
-        AuditRepository, DbBrowseError, DbBrowser, EmailVerificationRepository, ExternalIdentity,
-        LoginGuard, MailError, MailSender, NewAuditLog, NewEmailVerification, NewExternalIdentity,
+        DbBrowseError, DbBrowser, EmailVerificationRepository, ExternalIdentity,
+        NewEmailVerification, NewExternalIdentity,
         NewRefreshToken, OauthIdentityRepository, ProfilePatch, RefreshTokenRepository, SessionView,
         User, UserError, VerificationPurpose,
     };
@@ -521,14 +522,14 @@ pub(crate) mod test_support {
 
     #[async_trait]
     impl AuditRepository for NullRepo {
-        async fn append(&self, _: NewAuditLog) -> Result<(), UserError> {
+        async fn append(&self, _: NewAuditLog) -> Result<(), AuditError> {
             Ok(())
         }
         async fn list_for_user(
             &self,
             _: Uuid,
             _: i64,
-        ) -> Result<Vec<rovortex_users::AuditEntry>, UserError> {
+        ) -> Result<Vec<rovortex_common::AuditEntry>, AuditError> {
             unimplemented!()
         }
     }
@@ -573,7 +574,7 @@ pub(crate) mod test_support {
 
     #[async_trait]
     impl LoginGuard for NullRepo {
-        async fn check(&self, _: &str) -> Result<(), UserError> {
+        async fn check(&self, _: &str) -> Result<(), LoginGuardError> {
             unimplemented!()
         }
         async fn record_failure(&self, _: &str) {}
@@ -626,10 +627,10 @@ pub(crate) mod test_support {
     pub struct NullCrashRepo;
 
     #[async_trait]
-    impl rovortex_users::CrashReportRepository for NullCrashRepo {
+    impl rovortex_monitor::CrashReportRepository for NullCrashRepo {
         async fn insert(
             &self,
-            _: &rovortex_users::NewCrashReport,
+            _: &rovortex_monitor::NewCrashReport,
         ) -> Result<bool, String> {
             unimplemented!()
         }
@@ -637,7 +638,7 @@ pub(crate) mod test_support {
             &self,
             _: i64,
             _: i64,
-        ) -> Result<Vec<rovortex_users::CrashReportSummary>, String> {
+        ) -> Result<Vec<rovortex_monitor::CrashReportSummary>, String> {
             unimplemented!()
         }
         async fn get_payload(&self, _: Uuid) -> Result<Option<serde_json::Value>, String> {

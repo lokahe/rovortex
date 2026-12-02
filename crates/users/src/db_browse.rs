@@ -7,7 +7,7 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::audit::NewAuditLog;
+use rovortex_common::audit::NewAuditLog;
 
 /// 允许浏览的表白名单（不含 _sqlx_migrations 等内部表）。
 pub const BROWSABLE_TABLES: &[&str] = &[

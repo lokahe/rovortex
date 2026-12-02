@@ -1,10 +1,10 @@
-//! `rovortex_users::SettingsStore` 的 PostgreSQL 实现（app_settings 表）。
+//! `rovortex_common::SettingsStore` 的 PostgreSQL 实现（app_settings 表）。
 
 use std::collections::HashMap;
 
 use sqlx::PgPool;
 
-use rovortex_users::settings::{SettingsError, SettingsStore};
+use rovortex_common::{SettingsError, SettingsStore};
 
 pub struct PgSettingsStore {
     pool: PgPool,
