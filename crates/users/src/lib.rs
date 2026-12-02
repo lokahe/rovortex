@@ -13,6 +13,7 @@
 pub mod admin;
 pub mod audit;
 pub mod auth;
+pub mod crash_report;
 pub mod db_browse;
 pub mod domain;
 pub mod email_verification;
@@ -28,6 +29,9 @@ pub mod settings;
 pub use admin::{AdminService, AdminStats, UserDetail, UserPage};
 pub use audit::{AuditAction, AuditEntry, AuditRepository, NewAuditLog};
 pub use auth::TokenSigner;
+pub use crash_report::{
+    CrashReportRepository, CrashReportSummary, NewCrashReport, extract_app_summary, fingerprint_of,
+};
 pub use db_browse::{BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, RowWrite, TableSummary};
 pub use domain::{NewUser, User, UserError};
 pub use email_verification::{

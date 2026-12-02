@@ -6,6 +6,7 @@ pub mod admin_logs;
 pub mod admin_web;
 pub mod auth;
 pub mod config;
+pub mod crash;
 pub mod db;
 pub mod email_entry;
 pub mod health;
@@ -91,6 +92,8 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health::handler))
         .route("/ready", get(health::ready))
         .route("/metrics", get(metrics::handler))
+        // 崩溃上报（rustkv 遗言接收端，公开匿名可报）
+        .route("/api/crash", post(crash::report))
         // admin SPA（rust-embed；未构建 dist 时 503）
         .route("/admin", get(admin_web::admin_root))
         .route("/admin/", get(admin_web::admin_index))

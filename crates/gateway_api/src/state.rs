@@ -9,8 +9,8 @@ use infra_mail::ResendSender;
 use rovortex_users::{AdminService, DbBrowser, TokenSigner, UserService, UserServiceConfig};
 use sqlx::PgPool;
 use storage_pg::{
-    PgAuditRepository, PgDbBrowser, PgEmailVerificationRepository, PgOauthIdentityRepository,
-    PgRefreshTokenRepository, PgSettingsStore, PgUserRepository,
+    PgAuditRepository, PgCrashReportRepository, PgDbBrowser, PgEmailVerificationRepository,
+    PgOauthIdentityRepository, PgRefreshTokenRepository, PgSettingsStore, PgUserRepository,
 };
 
 use crate::rate_limit::InMemoryLoginGuard;
@@ -137,6 +137,10 @@ pub struct AppState {
     pub jobs: Arc<Vec<Arc<crate::jobs::JobHandle>>>,
     /// 注册验证码确认尝试限流（6 位码爆破防线）。
     pub confirm_code_limiter: Arc<crate::routes::signup::ConfirmCodeLimiter>,
+    /// 崩溃报告仓储（POST /api/crash 接收 rustkv 遗言上报）。
+    pub crash_reports: Arc<dyn rovortex_users::CrashReportRepository>,
+    /// 崩溃上报限流（每 IP 防崩溃风暴打爆库）。
+    pub crash_limiter: Arc<crate::routes::crash::CrashRateLimiter>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
     pub db_pool: Option<PgPool>,
 }
@@ -171,6 +175,8 @@ impl AppState {
             settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
             jobs: Arc::new(Vec::new()),
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            crash_reports: Arc::new(NullCrashRepo),
+            crash_limiter: crate::routes::crash::default_crash_limiter(),
             db_pool: None,
         }
     }
@@ -214,6 +220,8 @@ impl AppState {
             settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
             jobs: Arc::new(Vec::new()),
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            crash_reports: Arc::new(NullCrashRepo),
+            crash_limiter: crate::routes::crash::default_crash_limiter(),
             db_pool: None,
         }
     }
@@ -319,6 +327,8 @@ impl AppState {
             settings,
             jobs,
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            crash_reports: Arc::new(PgCrashReportRepository::from_pool(pool.clone())),
+            crash_limiter: crate::routes::crash::default_crash_limiter(),
             db_pool: Some(pool.clone()),
         }
     }
@@ -608,6 +618,32 @@ pub(crate) mod test_support {
             _: Uuid,
             _: rovortex_users::RowWrite<'_>,
         ) -> Result<u64, DbBrowseError> {
+            unimplemented!()
+        }
+    }
+
+    /// 崩溃报告仓储桩：守卫单测不触达 /api/crash（误触达 insert 即失败）。
+    pub struct NullCrashRepo;
+
+    #[async_trait]
+    impl rovortex_users::CrashReportRepository for NullCrashRepo {
+        async fn insert(
+            &self,
+            _: &rovortex_users::NewCrashReport,
+        ) -> Result<bool, String> {
+            unimplemented!()
+        }
+        async fn list(
+            &self,
+            _: i64,
+            _: i64,
+        ) -> Result<Vec<rovortex_users::CrashReportSummary>, String> {
+            unimplemented!()
+        }
+        async fn get_payload(&self, _: Uuid) -> Result<Option<serde_json::Value>, String> {
+            unimplemented!()
+        }
+        async fn count(&self) -> Result<i64, String> {
             unimplemented!()
         }
     }

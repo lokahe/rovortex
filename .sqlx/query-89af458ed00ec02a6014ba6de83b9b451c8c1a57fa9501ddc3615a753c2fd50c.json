@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, user_id, fingerprint, app_name, app_version, client_ip, received_at,\n                      jsonb_array_length(COALESCE(payload->'crash_event', '[]'::jsonb))::bigint\n                          AS crash_event_count\n               FROM crash_reports\n               ORDER BY received_at DESC\n               LIMIT $1 OFFSET $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "fingerprint",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "app_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "app_version",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "client_ip",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "received_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "crash_event_count",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "89af458ed00ec02a6014ba6de83b9b451c8c1a57fa9501ddc3615a753c2fd50c"
+}
