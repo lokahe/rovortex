@@ -78,14 +78,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/config/restart", post(config::restart_container))
         .route("/api/admin/jobs", get(jobs::list_jobs))
-        .route(
-            "/api/admin/jobs/{name}/enabled",
-            put(jobs::set_enabled),
-        )
-        .route(
-            "/api/admin/jobs/{name}/interval",
-            put(jobs::set_interval),
-        )
+        .route("/api/admin/jobs/{name}/enabled", put(jobs::set_enabled))
+        .route("/api/admin/jobs/{name}/interval", put(jobs::set_interval))
         .route("/api/admin/jobs/{name}/param", put(jobs::set_param))
         .route("/api/admin/jobs/{name}/run", post(jobs::run_now))
         .layer(middleware::from_fn_with_state(
@@ -95,6 +89,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health::handler))
+        .route("/ready", get(health::ready))
         .route("/metrics", get(metrics::handler))
         // admin SPA（rust-embed；未构建 dist 时 503）
         .route("/admin", get(admin_web::admin_root))
@@ -128,6 +123,16 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/auth/oauth/google/callback",
             get(oauth::google_callback),
+        )
+        .route("/api/auth/oauth/microsoft", get(oauth::microsoft_authorize))
+        .route(
+            "/api/auth/oauth/microsoft/callback",
+            get(oauth::microsoft_callback),
+        )
+        .route("/api/auth/oauth/discord", get(oauth::discord_authorize))
+        .route(
+            "/api/auth/oauth/discord/callback",
+            get(oauth::discord_callback),
         )
         .route("/api/auth/magic-link", post(magic::request_magic_link))
         .route("/api/auth/magic-link/verify", get(magic::verify_magic_link))

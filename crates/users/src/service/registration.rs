@@ -14,8 +14,9 @@ use crate::password::hash_password;
 impl UserService {
     /// 注册：校验 → 查重 → Argon2id 哈希 → 持久化 → 签发会话。
     ///
-    /// `username` 可空：None 时由邮箱前缀自动生成（冲突加数字后缀），用户后续
-    /// 可通过 PUT /me/username 修改；Some 时仍做格式校验与唯一性检查（409）。
+    /// `username` 可空：None 时自动生成（邮箱前缀特征 + 固定 4 位随机后缀，
+    /// 冲突换后缀重试），用户后续可通过 PUT /me/username 修改；
+    /// Some 时仍做格式校验与唯一性检查（409）。
     pub async fn register(
         &self,
         username: Option<&str>,
@@ -39,18 +40,26 @@ impl UserService {
         }
 
         let password_hash = hash_password(password)?;
-        let username = match username {
-            Some(name) => name.to_string(),
-            None => self.unique_username_from(email, None).await?,
+        let user = match username {
+            Some(name) => {
+                self.repo
+                    .create(NewUser {
+                        username: name.to_string(),
+                        email: email.into(),
+                        password_hash: Some(password_hash),
+                    })
+                    .await?
+            }
+            None => {
+                let password_hash = password_hash.clone();
+                self.create_with_generated_username(email, |username| NewUser {
+                    username,
+                    email: email.into(),
+                    password_hash: Some(password_hash.clone()),
+                })
+                .await?
+            }
         };
-        let user = self
-            .repo
-            .create(NewUser {
-                username,
-                email: email.into(),
-                password_hash: Some(password_hash),
-            })
-            .await?;
         self.audit(
             Some(user.id),
             AuditAction::Register,
@@ -173,18 +182,25 @@ impl UserService {
             return Err(UserError::EmailTaken(email.into()));
         }
         let password_hash = hash_password(password)?;
-        let username = match username {
-            Some(name) => name.to_string(),
-            None => self.unique_username_from(email, None).await?,
+        let mut user = match username {
+            Some(name) => {
+                self.repo
+                    .create(NewUser {
+                        username: name.to_string(),
+                        email: email.into(),
+                        password_hash: Some(password_hash),
+                    })
+                    .await?
+            }
+            None => {
+                self.create_with_generated_username(email, |username| NewUser {
+                    username,
+                    email: email.into(),
+                    password_hash: Some(password_hash.clone()),
+                })
+                .await?
+            }
         };
-        let mut user = self
-            .repo
-            .create(NewUser {
-                username,
-                email: email.into(),
-                password_hash: Some(password_hash),
-            })
-            .await?;
         self.repo.mark_email_verified(user.id).await?;
         user.email_verified = true;
         self.audit(

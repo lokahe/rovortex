@@ -121,7 +121,9 @@ pub async fn set_enabled(
             client_ip: String::new(),
         })
         .await;
-    Ok(Json(serde_json::json!({ "name": name, "enabled": req.enabled })))
+    Ok(Json(
+        serde_json::json!({ "name": name, "enabled": req.enabled }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -171,7 +173,9 @@ pub async fn set_param(
             client_ip: String::new(),
         })
         .await;
-    Ok(Json(serde_json::json!({ "name": name, "param": req.name, "value": req.value })))
+    Ok(Json(
+        serde_json::json!({ "name": name, "param": req.name, "value": req.value }),
+    ))
 }
 
 /// PUT /api/admin/jobs/{name}/interval —— 改频率（写 app_settings 持久化）。
@@ -199,7 +203,9 @@ pub async fn set_interval(
             client_ip: String::new(),
         })
         .await;
-    Ok(Json(serde_json::json!({ "name": name, "interval_secs": secs })))
+    Ok(Json(
+        serde_json::json!({ "name": name, "interval_secs": secs }),
+    ))
 }
 
 /// POST /api/admin/jobs/{name}/run —— 立即执行一次。
@@ -234,10 +240,6 @@ pub async fn run_now(
 /// PUT 之外的错误补充（ApiError 目前没有带消息的 not_found）。
 impl ApiError {
     pub fn not_found_with(message: String) -> Self {
-        Self::Http(
-            axum::http::StatusCode::NOT_FOUND,
-            "not_found",
-            message,
-        )
+        Self::Http(axum::http::StatusCode::NOT_FOUND, "not_found", message)
     }
 }

@@ -1,4 +1,4 @@
-//! GitHub / Google OAuth 登录：authorize 跳转 + callback 换会话。
+//! GitHub / Google / Microsoft / Discord OAuth 登录：authorize 跳转 + callback 换会话。
 //!
 //! 协议细节只住本模块；业务层只见 `(provider, provider_uid, email)` 三元组。
 
@@ -480,3 +480,468 @@ async fn fetch_google_user(access_token: &str) -> Result<GoogleUser, ApiError> {
 
 use crate::error::ApiError;
 use crate::routes::session::auth_response;
+
+// ---- Microsoft OAuth（OIDC，Azure AD v2.0 端点）----
+
+/// Microsoft OAuth Client 凭据（组合根从环境变量注入）。
+#[derive(Clone)]
+pub struct MicrosoftOAuthConfig {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+/// tenant=common：个人 Microsoft 账号 + Azure AD 组织账号都可登录。
+const MICROSOFT_AUTHORIZE_URL: &str =
+    "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+const MICROSOFT_USERINFO_URL: &str = "https://graph.microsoft.com/oidc/userinfo";
+const MICROSOFT_STATE_COOKIE: &str = "rovortex_oauth_state_microsoft";
+
+/// GET /api/auth/oauth/microsoft —— 302 跳 Microsoft 授权页。
+pub async fn microsoft_authorize(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let config = state.oauth_microsoft.as_ref().ok_or(ApiError::not_found())?;
+    let oauth_state = new_oauth_state();
+
+    // scope=openid email profile；response_mode=query（code 回在 query string）
+    let redirect = format!(
+        "{MICROSOFT_AUTHORIZE_URL}?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&response_mode=query&state={}",
+        urlencode(&config.client_id),
+        urlencode(&microsoft_callback_url()),
+        urlencode(&oauth_state),
+    );
+
+    let mut response = Redirect::to(&redirect).into_response();
+    let cookie = format!(
+        "{MICROSOFT_STATE_COOKIE}={oauth_state}; Path=/; HttpOnly; SameSite=Lax; Max-Age={STATE_COOKIE_MAX_AGE_SECS}"
+    );
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie)
+            .map_err(|_| ApiError::internal("bad cookie".into()))?,
+    );
+    Ok(response)
+}
+
+/// GET /api/auth/oauth/microsoft/callback?code=...&state=...
+pub async fn microsoft_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    axum::extract::Query(query): axum::extract::Query<MicrosoftCallbackQuery>,
+) -> Result<Response, ApiError> {
+    let config = state.oauth_microsoft.as_ref().ok_or(ApiError::not_found())?;
+
+    if query.error.is_some() {
+        return Err(ApiError::bad_request("oauth denied".into()));
+    }
+
+    let cookie_state = read_cookie(&headers, MICROSOFT_STATE_COOKIE)
+        .ok_or(ApiError::bad_request("missing oauth state".into()))?;
+    if !constant_time_eq(cookie_state.as_bytes(), query.state.as_bytes()) {
+        return Err(ApiError::bad_request("oauth state mismatch".into()));
+    }
+
+    let access_token = exchange_microsoft_code(config, &query.code).await?;
+    let ms_user = fetch_microsoft_user(&access_token).await?;
+
+    // 设计约束：所有 provider 必须报告 verified email 才允许绑定（AUTH_V2.md §3）。
+    if !ms_user.email_verified {
+        return Err(ApiError::bad_request("microsoft email not verified".into()));
+    }
+
+    let raw = serde_json::json!({
+        "sub": ms_user.sub,
+        "name": ms_user.name,
+        "picture": ms_user.picture,
+        "email": ms_user.email,
+    });
+    let profile = ExternalProfile {
+        display_name: Some(
+            ms_user
+                .name
+                .clone()
+                .unwrap_or_else(|| ms_user.email.clone()),
+        ),
+        avatar_url: ms_user.picture.clone(),
+        bio: None,
+        website_url: None,
+        raw: Some(raw),
+    };
+
+    let session = state
+        .users
+        .login_with_identity(
+            "microsoft",
+            &ms_user.sub,
+            Some(&ms_user.email),
+            Some(&profile),
+            "oauth",
+            &crate::routes::users::session_context(&headers, addr),
+        )
+        .await?;
+
+    let auth = auth_response(
+        &state.tokens,
+        session.user,
+        session.refresh_token,
+        session.refresh_expires_at,
+    )?;
+    Ok((StatusCode::OK, Json(auth)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MicrosoftCallbackQuery {
+    pub code: String,
+    pub state: String,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MicrosoftTokenResponse {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct MicrosoftUser {
+    /// Microsoft 账号稳定 ID（OIDC sub），永不变化。
+    sub: String,
+    email: String,
+    /// v2.0 userinfo 报告的邮箱验证状态；未验证一律拒绝绑定。
+    email_verified: bool,
+    name: Option<String>,
+    picture: Option<String>,
+}
+
+fn microsoft_callback_url() -> String {
+    let base = std::env::var("ROVORTEX_VERIFY_URL_BASE")
+        .unwrap_or_else(|_| "http://localhost:8080".into());
+    format!("{base}/api/auth/oauth/microsoft/callback")
+}
+
+async fn exchange_microsoft_code(
+    config: &MicrosoftOAuthConfig,
+    code: &str,
+) -> Result<String, ApiError> {
+    let client = reqwest_client();
+    let redirect_uri = microsoft_callback_url();
+    let params = [
+        ("client_id", config.client_id.as_str()),
+        ("client_secret", config.client_secret.as_str()),
+        ("code", code),
+        ("redirect_uri", redirect_uri.as_str()),
+        ("grant_type", "authorization_code"),
+    ];
+    let resp = client
+        .post(MICROSOFT_TOKEN_URL)
+        .form(&params)
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("microsoft token request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::bad_request("oauth code invalid".into()));
+    }
+    let token: MicrosoftTokenResponse = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("microsoft token parse failed: {e}")))?;
+    Ok(token.access_token)
+}
+
+async fn fetch_microsoft_user(access_token: &str) -> Result<MicrosoftUser, ApiError> {
+    let client = reqwest_client();
+    let resp = client
+        .get(MICROSOFT_USERINFO_URL)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("microsoft userinfo request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::bad_request("oauth token invalid".into()));
+    }
+    resp.json()
+        .await
+        .map_err(|e| ApiError::internal(format!("microsoft user parse failed: {e}")))
+}
+
+// ---- Discord OAuth（OAuth2）----
+
+/// Discord OAuth App 凭据（组合根从环境变量注入）。
+#[derive(Clone)]
+pub struct DiscordOAuthConfig {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+const DISCORD_AUTHORIZE_URL: &str = "https://discord.com/oauth2/authorize";
+const DISCORD_TOKEN_URL: &str = "https://discord.com/api/oauth2/token";
+const DISCORD_USER_URL: &str = "https://discord.com/api/users/@me";
+const DISCORD_STATE_COOKIE: &str = "rovortex_oauth_state_discord";
+
+/// GET /api/auth/oauth/discord —— 302 跳 Discord 授权页。
+pub async fn discord_authorize(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let config = state.oauth_discord.as_ref().ok_or(ApiError::not_found())?;
+    let oauth_state = new_oauth_state();
+
+    // scope=identify email：identify 取用户资料，email 让 /users/@me 报告邮箱。
+    // Discord 注册即验证邮箱，/users/@me 只返回已验证邮箱（未验证则无该字段）。
+    let redirect = format!(
+        "{DISCORD_AUTHORIZE_URL}?client_id={}&redirect_uri={}&response_type=code&scope=identify%20email&state={}",
+        urlencode(&config.client_id),
+        urlencode(&discord_callback_url()),
+        urlencode(&oauth_state),
+    );
+
+    let mut response = Redirect::to(&redirect).into_response();
+    let cookie = format!(
+        "{DISCORD_STATE_COOKIE}={oauth_state}; Path=/; HttpOnly; SameSite=Lax; Max-Age={STATE_COOKIE_MAX_AGE_SECS}"
+    );
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie)
+            .map_err(|_| ApiError::internal("bad cookie".into()))?,
+    );
+    Ok(response)
+}
+
+/// GET /api/auth/oauth/discord/callback?code=...&state=...
+pub async fn discord_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    axum::extract::Query(query): axum::extract::Query<DiscordCallbackQuery>,
+) -> Result<Response, ApiError> {
+    let config = state.oauth_discord.as_ref().ok_or(ApiError::not_found())?;
+
+    if query.error.is_some() {
+        return Err(ApiError::bad_request("oauth denied".into()));
+    }
+
+    let cookie_state = read_cookie(&headers, DISCORD_STATE_COOKIE)
+        .ok_or(ApiError::bad_request("missing oauth state".into()))?;
+    if !constant_time_eq(cookie_state.as_bytes(), query.state.as_bytes()) {
+        return Err(ApiError::bad_request("oauth state mismatch".into()));
+    }
+
+    let access_token = exchange_discord_code(config, &query.code).await?;
+    let discord_user = fetch_discord_user(&access_token).await?;
+
+    // Discord 未验证邮箱时 /users/@me 不带 verified 字段且 email 可能为 null：
+    // 设计约束要求 verified email 才允许绑定（AUTH_V2.md §3）。
+    let Some(email) = discord_user.email else {
+        return Err(ApiError::bad_request("discord email not available".into()));
+    };
+    if !discord_user.verified.unwrap_or(false) {
+        return Err(ApiError::bad_request("discord email not verified".into()));
+    }
+
+    // Discord 头像 CDN：有 avatar 时拼 URL；无则用默认头像（按 user id 计算）。
+    let avatar_url = match discord_user.avatar {
+        Some(hash) => Some(format!(
+            "https://cdn.discordapp.com/avatars/{}/{}.png",
+            discord_user.id, hash
+        )),
+        None => Some(format!(
+            "https://cdn.discordapp.com/embed/avatars/{}.png",
+            (discord_user.id >> 22) % 6
+        )),
+    };
+    let raw = serde_json::json!({
+        "id": discord_user.id,
+        "username": discord_user.username,
+        "global_name": discord_user.global_name,
+        "email": email,
+    });
+    let profile = ExternalProfile {
+        display_name: Some(
+            discord_user
+                .global_name
+                .clone()
+                .unwrap_or_else(|| discord_user.username.clone()),
+        ),
+        avatar_url,
+        bio: None,
+        website_url: None,
+        raw: Some(raw),
+    };
+
+    let session = state
+        .users
+        .login_with_identity(
+            "discord",
+            &discord_user.id.to_string(),
+            Some(&email),
+            Some(&profile),
+            "oauth",
+            &crate::routes::users::session_context(&headers, addr),
+        )
+        .await?;
+
+    let auth = auth_response(
+        &state.tokens,
+        session.user,
+        session.refresh_token,
+        session.refresh_expires_at,
+    )?;
+    Ok((StatusCode::OK, Json(auth)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DiscordCallbackQuery {
+    pub code: String,
+    pub state: String,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DiscordTokenResponse {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct DiscordUser {
+    /// Discord 用户 ID（雪花，转字符串当 provider_uid）。
+    id: i64,
+    /// Discord 用户名（唯一，不区分大小写）。
+    username: String,
+    /// 全局显示名（2023 起，可为 null）。
+    global_name: Option<String>,
+    /// 头像 hash（null = 无自定义头像）。
+    avatar: Option<String>,
+    email: Option<String>,
+    /// 邮箱验证状态（需要 email scope）。
+    verified: Option<bool>,
+}
+
+fn discord_callback_url() -> String {
+    let base = std::env::var("ROVORTEX_VERIFY_URL_BASE")
+        .unwrap_or_else(|_| "http://localhost:8080".into());
+    format!("{base}/api/auth/oauth/discord/callback")
+}
+
+async fn exchange_discord_code(
+    config: &DiscordOAuthConfig,
+    code: &str,
+) -> Result<String, ApiError> {
+    let client = reqwest_client();
+    let redirect_uri = discord_callback_url();
+    let params = [
+        ("client_id", config.client_id.as_str()),
+        ("client_secret", config.client_secret.as_str()),
+        ("code", code),
+        ("redirect_uri", redirect_uri.as_str()),
+        ("grant_type", "authorization_code"),
+    ];
+    let resp = client
+        .post(DISCORD_TOKEN_URL)
+        .form(&params)
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("discord token request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::bad_request("oauth code invalid".into()));
+    }
+    let token: DiscordTokenResponse = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("discord token parse failed: {e}")))?;
+    Ok(token.access_token)
+}
+
+async fn fetch_discord_user(access_token: &str) -> Result<DiscordUser, ApiError> {
+    let client = reqwest_client();
+    let resp = client
+        .get(DISCORD_USER_URL)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("discord user request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::bad_request("oauth token invalid".into()));
+    }
+    resp.json()
+        .await
+        .map_err(|e| ApiError::internal(format!("discord user parse failed: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+
+    fn stub_state() -> AppState {
+        // /ready 单测的同款构造：全 NullRepo，不触 DB，oauth 配置全 None
+        AppState::for_guard_test_stub_users()
+    }
+
+    #[tokio::test]
+    async fn microsoft_authorize_returns_404_when_unconfigured() {
+        let state = stub_state();
+        let err = microsoft_authorize(State(state)).await.unwrap_err();
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn discord_authorize_returns_404_when_unconfigured() {
+        let state = stub_state();
+        let err = discord_authorize(State(state)).await.unwrap_err();
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn microsoft_authorize_redirects_with_state_cookie() {
+        let mut state = stub_state();
+        state.oauth_microsoft = Some(MicrosoftOAuthConfig {
+            client_id: "test-client-id".into(),
+            client_secret: "test-secret".into(),
+        });
+        let resp = microsoft_authorize(State(state)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        let location = resp
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(location.starts_with(MICROSOFT_AUTHORIZE_URL));
+        assert!(location.contains("scope=openid"));
+        assert!(location.contains("response_mode=query"));
+        let set_cookie = resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.starts_with(MICROSOFT_STATE_COOKIE));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Lax"));
+    }
+
+    #[tokio::test]
+    async fn discord_authorize_redirects_with_state_cookie() {
+        let mut state = stub_state();
+        state.oauth_discord = Some(DiscordOAuthConfig {
+            client_id: "test-client-id".into(),
+            client_secret: "test-secret".into(),
+        });
+        let resp = discord_authorize(State(state)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        let location = resp
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(location.starts_with(DISCORD_AUTHORIZE_URL));
+        assert!(location.contains("scope=identify"));
+        assert!(location.contains("email"));
+        let set_cookie = resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.starts_with(DISCORD_STATE_COOKIE));
+    }
+}

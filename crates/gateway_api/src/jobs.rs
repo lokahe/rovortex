@@ -15,8 +15,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rovortex_users::{AppSettings, AuditRepository, UserService};
@@ -156,12 +156,23 @@ fn defs() -> Vec<JobDef> {
                 max: 365,
                 unit: "天",
             }],
-            run: |ctx| Box::pin(async move {
-                let days = ctx.settings.get_u64("job.refresh_token_cleanup.retention_days", 7).await;
-                let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
-                let n = ctx.users.purge_expired_refresh_tokens(cutoff).await.map_err(|e| e.to_string())?;
-                Ok(format!("purged {n} expired refresh tokens (older than {days}d)"))
-            }),
+            run: |ctx| {
+                Box::pin(async move {
+                    let days = ctx
+                        .settings
+                        .get_u64("job.refresh_token_cleanup.retention_days", 7)
+                        .await;
+                    let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+                    let n = ctx
+                        .users
+                        .purge_expired_refresh_tokens(cutoff)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!(
+                        "purged {n} expired refresh tokens (older than {days}d)"
+                    ))
+                })
+            },
         },
         JobDef {
             name: "email_verification_cleanup",
@@ -176,12 +187,23 @@ fn defs() -> Vec<JobDef> {
                 max: 365,
                 unit: "天",
             }],
-            run: |ctx| Box::pin(async move {
-                let days = ctx.settings.get_u64("job.email_verification_cleanup.retention_days", 1).await;
-                let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
-                let n = ctx.users.purge_stale_email_verifications(cutoff).await.map_err(|e| e.to_string())?;
-                Ok(format!("purged {n} stale email verifications (older than {days}d)"))
-            }),
+            run: |ctx| {
+                Box::pin(async move {
+                    let days = ctx
+                        .settings
+                        .get_u64("job.email_verification_cleanup.retention_days", 1)
+                        .await;
+                    let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+                    let n = ctx
+                        .users
+                        .purge_stale_email_verifications(cutoff)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!(
+                        "purged {n} stale email verifications (older than {days}d)"
+                    ))
+                })
+            },
         },
         JobDef {
             name: "account_purge",
@@ -192,20 +214,29 @@ fn defs() -> Vec<JobDef> {
             // ROVORTEX_DELETION_GRACE_DAYS（注销请求时用同一值算恢复截止日），
             // 在「服务配置 → 会话与账号」改 + 重启生效。
             params: &[],
-            run: |ctx| Box::pin(async move {
-                let days = ctx.users.config().deletion_grace_days as u64;
-                let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
-                let n = ctx.users.purge_deleted_accounts(cutoff).await.map_err(|e| e.to_string())?;
-                if n > 0 {
-                    let _ = ctx.audit.append(rovortex_users::NewAuditLog {
-                        user_id: None,
-                        action: rovortex_users::AuditAction::AccountsPurged,
-                        detail: format!("count={n} grace_days={days}"),
-                        client_ip: String::new(),
-                    }).await;
-                }
-                Ok(format!("purged {n} deleted accounts (grace {days}d)"))
-            }),
+            run: |ctx| {
+                Box::pin(async move {
+                    let days = ctx.users.config().deletion_grace_days as u64;
+                    let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+                    let n = ctx
+                        .users
+                        .purge_deleted_accounts(cutoff)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if n > 0 {
+                        let _ = ctx
+                            .audit
+                            .append(rovortex_users::NewAuditLog {
+                                user_id: None,
+                                action: rovortex_users::AuditAction::AccountsPurged,
+                                detail: format!("count={n} grace_days={days}"),
+                                client_ip: String::new(),
+                            })
+                            .await;
+                    }
+                    Ok(format!("purged {n} deleted accounts (grace {days}d)"))
+                })
+            },
         },
     ]
 }
@@ -248,7 +279,11 @@ pub fn spawn_all(ctx: JobCtx) -> Vec<Arc<JobHandle>> {
                 if let Some(err) = &run.err {
                     tracing::warn!(job = def.name, error = %err, "job failed");
                 } else {
-                    tracing::info!(job = def.name, result = run.ok.as_deref().unwrap_or(""), "job ok");
+                    tracing::info!(
+                        job = def.name,
+                        result = run.ok.as_deref().unwrap_or(""),
+                        "job ok"
+                    );
                 }
             }
         });

@@ -84,6 +84,10 @@ pub enum UserError {
     #[error("account is deleted")]
     AccountDeleted,
 
+    /// 鉴权守卫拒绝：已认证但无权访问目标资源（如非 admin 访问 admin 端点）。
+    #[error("forbidden")]
+    Forbidden,
+
     #[error("password hashing error: {0}")]
     Hashing(String),
 }

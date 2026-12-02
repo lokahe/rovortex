@@ -70,12 +70,36 @@ impl AppSettings {
     /// 写穿：落库成功才更新缓存。失败返回错误（缓存保持旧值，与磁盘一致）。
     pub async fn set(&self, key: &str, value: &str) -> Result<(), SettingsError> {
         self.store.put(key, value).await?;
-        self.cache.write().await.insert(key.to_string(), value.to_string());
+        self.cache
+            .write()
+            .await
+            .insert(key.to_string(), value.to_string());
         Ok(())
     }
 
     /// 管理页展示用：全量快照。
     pub async fn snapshot(&self) -> HashMap<String, String> {
         self.cache.read().await.clone()
+    }
+
+    /// 测试专用：空键值对的内存实例（不持久化）。守卫单测等下游 crate 测试也用。
+    pub fn in_memory_for_test() -> Self {
+        Self {
+            store: Arc::new(NullSettingsStore),
+            cache: RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+/// [`AppSettings::in_memory_for_test`] 的空持久层。
+struct NullSettingsStore;
+
+#[async_trait]
+impl SettingsStore for NullSettingsStore {
+    async fn load_all(&self) -> Result<HashMap<String, String>, SettingsError> {
+        Ok(HashMap::new())
+    }
+    async fn put(&self, _: &str, _: &str) -> Result<(), SettingsError> {
+        Ok(())
     }
 }

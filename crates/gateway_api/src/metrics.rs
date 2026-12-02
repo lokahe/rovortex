@@ -91,15 +91,19 @@ impl Metrics {
         let h = self.history.lock().unwrap();
         let now_min = chrono::Utc::now().timestamp() / 60 * 60;
         let start_min = now_min - (minutes - 1) * 60;
-        let by_ts: HashMap<i64, &HistoryPoint> =
-            h.done.iter().map(|p| (p.ts, p)).collect();
+        let by_ts: HashMap<i64, &HistoryPoint> = h.done.iter().map(|p| (p.ts, p)).collect();
 
         let mut out = Vec::with_capacity(minutes as usize);
         for i in 0..minutes {
             let ts = start_min + i * 60;
             match by_ts.get(&ts) {
                 Some(p) => out.push((*p).clone()),
-                None => out.push(HistoryPoint { ts, total: 0, errors: 0, avg_ms: 0 }),
+                None => out.push(HistoryPoint {
+                    ts,
+                    total: 0,
+                    errors: 0,
+                    avg_ms: 0,
+                }),
             }
         }
         // 当前未完成桶也给出（前端实时点）。
@@ -174,7 +178,10 @@ fn roll(h: &mut History, now_min: i64) {
             h.done.pop_front();
         }
     }
-    h.current = MinuteBucket { ts: now_min, ..Default::default() };
+    h.current = MinuteBucket {
+        ts: now_min,
+        ..Default::default()
+    };
 }
 
 fn escape(s: &str) -> String {

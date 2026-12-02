@@ -103,12 +103,16 @@ docker images    # 确认 rovortex-rovortex:latest、postgres:16-alpine
 
 ```bash
 printf 'DB_PASSWORD=你的强密码\n' > .env
-printf 'ROVORTEX_JWT_SECRET=强随机值(openssl rand -base64 48)\n' >> .env
+# JWT 密钥必须强随机（启动时校验：空/占位/<32 字符拒绝启动，issue #17）
+printf 'ROVORTEX_JWT_SECRET=%s\n' "$(openssl rand -base64 48)" >> .env
 printf 'RESEND_API_KEY=re_xxx\n' >> .env            # 可选：不发邮件可留空（退化为日志）
 printf 'ROVORTEX_MAIL_FROM=onboarding@resend.dev\n' >> .env
 printf 'ROVORTEX_VERIFY_URL_BASE=https://api.lokahe.top:8443\n' >> .env
 chmod 600 .env
 ```
+
+- 换 `ROVORTEX_JWT_SECRET` 的后果：所有已签发 access token 立即作废（验签失败），
+  用户需重新登录；refresh token 不受影响（库里只存哈希，与该密钥无关）
 
 - compose 里 `ROVORTEX_DB_URL: postgres://rovortex:${DB_PASSWORD}@pg:5432/rovortex` 自动注入
 - PG 容器**首次启动**用它初始化密码；之后改密码须进库 ALTER USER，光改 .env 无效
@@ -144,6 +148,64 @@ http://api.lokahe.top {
 - ufw 需放行 `8443/tcp` 和 `80/tcp`
 - 证书自动续期（Caddy 内置，90 天周期）
 
+**访问日志与凭据脱敏（issue #21）**：当前配置**未启用** Caddy 访问日志（无 `log` 指令 = 默认不记录），query 中的 access_token 不会在 Caddy 侧落盘。**将来如需开启**，必须带 query 过滤，否则 SSE 端点 URL 里的 access_token 会进日志：
+
+```caddyfile
+api.lokahe.top:8443 {
+	log {
+		output stderr
+		format filter {
+			request>uri query {
+				replace access_token REDACTED
+			}
+			wrap json
+		}
+	}
+	reverse_proxy localhost:8080
+}
+```
+
+应用侧访问日志（request_id 中间件）只记 path 不记 query，无需处理。
+
+### 第 6.6 步：重启请求 path unit（issue #18，每服务器一次性）
+
+admin 配置页的「重启容器」按钮**不依赖 docker.sock**（容器内拿不到 Docker 控制权）。
+机制：API 把重启请求写成 marker 文件 `/srv/rovortex/.restart-request`，宿主机上的
+systemd path unit 监听到它出现后执行 `docker compose up -d rovortex` 并删除 marker。
+
+unit 文件在 repo `deploy/systemd/`，每台新服务器手动安装一次（此后永不随部署变动）：
+
+```bash
+cp deploy/systemd/rovortex-restart.path  /etc/systemd/system/
+cp deploy/systemd/rovortex-restart.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now rovortex-restart.path
+```
+
+验证：`systemctl status rovortex-restart.path` 应为 active。
+
+- **没装这个 unit 的后果**：配置页点重启 → API 10 秒轮询 marker 未被消费 → 返回
+  「path unit missing」错误（不会假装成功），配置照常已写入 .env，手动
+  `docker compose up -d rovortex` 仍可生效
+- unit 文件写死 `/srv/rovortex` 路径，换部署目录要同步改 `.path`/`.service` 两处
+
+### 端口安全模型（issue #16）
+
+对外只暴露 TLS 入口，裸 HTTP 不出宿主机：
+
+| 端口 | 绑定 | 公网可达 | 用途 |
+|---|---|---|---|
+| 8443/tcp | Caddy | 是 | **唯一 API 入口**（TLS 反代 → localhost:8080） |
+| 80/tcp | Caddy | 是 | 仅 ACME 证书签发 + 301 跳转 HTTPS |
+| 8080 | 容器 NAT → `127.0.0.1` | **否** | 应用端口；compose 写 `127.0.0.1:8080:8080` 只绑 loopback |
+| 443 | sing-box | 是 | 穿墙服务（与本应用无关，不可动） |
+
+- compose 的 `127.0.0.1:8080:8080` 是关键：Docker 端口发布走 iptables NAT，**绕过 ufw**——
+  写成 `8080:8080` 时即使 ufw 没有 allow 规则，公网也能直连裸 HTTP。绑 loopback 后 NAT
+  规则只对 127.0.0.1 生效，公网 8080 立即不可达。
+- 部署后必须验证（见第 8 步）：本机 `curl http://localhost:8080/health` 通、
+  外部 `curl http://<IP>:8080/health` **不通**（connection refused / timeout）。
+
 ### 第 7 步：启动
 
 ```bash
@@ -158,11 +220,14 @@ pg 起且健康检查通过 → 应用启动 → 自动跑迁移建表。
 
 ```bash
 # 服务器上
-curl http://localhost:8080/health
+curl http://localhost:8080/health                # {"status":"ok"}（仅 loopback 可达）
 docker compose logs rovortex | grep -i listen
 
-# 本地（验证公网可达）
-curl http://45.76.71.93:8080/health
+# 本地（走 TLS 入口验证公网可达性）
+curl https://api.lokahe.top:8443/health
+
+# 本地（反向检查：8080 公网必须不可达，期望 connection refused / timeout）
+curl -m 5 http://45.76.71.93:8080/health || echo "OK: 8080 not reachable"
 ```
 
 ### 第 9 步：日常迭代（第二次以后）
@@ -180,7 +245,19 @@ docker compose up -d --no-build   # compose 检测镜像变化，只重建应用
 ```
 
 数据在 `pgdata` 卷里，应用容器重建不影响；PG 镜像没变不用重传。
-注意：`up -d` 替换容器瞬间有几秒不可用（无就绪探针），量大了再加 healthcheck 做零停机。
+注意：`up -d` 替换容器瞬间有几秒不可用（单实例下无零停机滚动，见 issue #19 处置）；
+健康状态以 `docker compose ps` 的 `healthy` 为准（healthcheck 探 /ready）。
+
+## 健康探针语义（issue #19）
+
+| 端点 | 语义 | 判定 | 用途 |
+|---|---|---|---|
+| `GET /health` | **liveness**（进程存活） | 纯进程响应，**不查任何依赖** | 进程 hang/退出检测；DB 故障**不会**让它失败——依赖故障不该重启进程 |
+| `GET /ready` | **readiness**（能否接流量） | DB 连接池执行 `SELECT 1`；200=就绪 / 503=未就绪 | compose healthcheck 指向此端点；`docker compose ps` 显示 healthy/starting |
+
+- DB 短暂不可用时：/health 仍 200（进程活着），/ready 503（不该接新流量）——这正是二者分离的意义。
+- compose healthcheck：`curl /ready`，30s 间隔 ×3 次失败；`start_period: 10s` 覆盖启动期。
+- 部署验证：`docker compose ps` 应看到 rovortex 为 `Up (healthy)`；外部入口验证用 `curl https://api.lokahe.top:8443/health`。
 
 ## 服务器常用运维命令
 
@@ -195,12 +272,30 @@ docker system df                   # 磁盘占用
 docker image prune -a              # 清理无用镜像（磁盘紧张时）
 ```
 
+## 单实例约束（issue #12，扩容前必读）
+
+**当前架构仅支持单实例部署，不可水平扩容。** 以下组件为进程内实现，多副本会破坏正确性：
+
+| 组件 | 位置 | 多副本后果 |
+|---|---|---|
+| LoginGuard 登录限流 | 进程内存 | 计数分散：5 次失败锁 15 分钟的阈值可被请求分散到多实例绕过 |
+| MailRateLimiter / 验证码限流 | 进程内存 | 每邮箱/每 IP 额度变成"每实例额度"，发信限流失效 |
+| 定时任务框架（jobs） | 进程内 spawn 循环 | 多实例会并发重复执行清理任务（cleanup 本身幂等但审计会翻倍） |
+| /metrics 折线图、日志 ring buffer、SSE 实时推送 | 进程内存 | 各副本数据割裂，重启即丢（可观测数据，允许丢失） |
+
+**扩容前置条件**（实现 trait 已就位，迁移成本可控）：
+- 限流：`LoginGuard` / 限流器换 PG 或 Redis 实现（trait 抽象在 `users::rate_limit`）
+- 任务协调：jobs 框架加 PG advisory lock，保证清理任务全集群单飞
+- 确认无状态化：admin 日志 SSE / metrics 本来就允许丢失，无需迁移
+
+单实例也意味着：**不要用 docker compose `--scale rovortex=N`**，也不要在别的主机起第二份应用连同一个库。
+
 ## 已知限制 / 后续待办
 
-- [ ] 8080 裸 HTTP 直暴露公网，需加反代 + TLS（Caddy 最省事，自动申请证书）
 - [ ] `.env` 里是临时密码 `RovortexT3mp!2026`，需换正式强密码
-- [ ] 无零停机部署（替换容器有几秒中断）
+- [ ] 无零停机部署（替换容器有几秒中断；单实例下无解，readiness 探针已就位——见「健康探针语义」）
 - [ ] 单机部署无自动恢复（容器崩了靠 restart: unless-stopped，机器挂了要手动）
+- [ ] cloud-01 安装 rovortex-restart.path（issue #18 上线时；见第 6.6 步）
 
 ## 什么时候升级到方案 B（CI/CD 或镜像仓库）
 
@@ -327,8 +422,8 @@ jobs:
 ```bash
 git add .github/workflows/deploy.yml && git commit -m "ci: add deploy workflow" && git push
 # GitHub 仓库页 → Actions 标签页看进度（约 10 分钟）
-# 成功后验证
-curl http://45.76.71.93:8080/health
+# 成功后验证（TLS 入口；8080 仅 loopback，公网不可达）
+curl https://api.lokahe.top:8443/health
 ```
 
 ## 回滚

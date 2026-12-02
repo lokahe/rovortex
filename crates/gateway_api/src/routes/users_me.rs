@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use rovortex_users::{ProfilePatch, UserError};
+use rovortex_users::ProfilePatch;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use uuid::Uuid;
@@ -98,12 +98,7 @@ pub async fn me(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<MeResponse>, ApiError> {
-    let user = state
-        .users
-        .repository()
-        .find_by_id(auth.user_id)
-        .await?
-        .ok_or(UserError::UserNotFound)?;
+    let user = state.users.get_profile(auth.user_id).await?;
     Ok(Json(me_response(user)))
 }
 
@@ -152,12 +147,7 @@ pub async fn change_username(
         .users
         .change_username(auth.user_id, &req.new_username, &ip)
         .await?;
-    let user = state
-        .users
-        .repository()
-        .find_by_id(auth.user_id)
-        .await?
-        .ok_or(UserError::UserNotFound)?;
+    let user = state.users.get_profile(auth.user_id).await?;
     Ok(Json(me_response(user)))
 }
 

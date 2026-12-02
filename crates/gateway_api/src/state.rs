@@ -26,6 +26,10 @@ struct Config {
     oauth_github: Option<(String, String)>,
     /// Google OAuth Client 凭据；两者都配置时才启用 Google 登录路由。
     oauth_google: Option<(String, String)>,
+    /// Microsoft OAuth Client 凭据；两者都配置时才启用 Microsoft 登录路由。
+    oauth_microsoft: Option<(String, String)>,
+    /// Discord OAuth App 凭据；两者都配置时才启用 Discord 登录路由。
+    oauth_discord: Option<(String, String)>,
     /// 验证邮件里确认链接的前缀。
     verify_url_base: String,
     /// 逗号分隔的管理员邮箱名单；启动时对已有账号提升 is_admin。
@@ -40,8 +44,8 @@ impl Config {
         Self {
             dsn: std::env::var("ROVORTEX_DB_URL")
                 .unwrap_or_else(|_| "postgres://localhost:5432/rovortex".to_string()),
-            jwt_secret: std::env::var("ROVORTEX_JWT_SECRET")
-                .expect("ROVORTEX_JWT_SECRET must be set"),
+            // issue #17：缺失/空白/占位/过短密钥在 config 层校验，弱密钥拒绝启动。
+            jwt_secret: crate::config::jwt_secret_from_env(),
             mail_from: std::env::var("ROVORTEX_MAIL_FROM")
                 .unwrap_or_else(|_| "onboarding@resend.dev".to_string()),
             // compose 的 ${VAR:-} 会注入空串：空 key 视同未配置，走日志降级。
@@ -64,6 +68,28 @@ impl Config {
                     .ok()
                     .filter(|s| !s.is_empty()),
                 std::env::var("OAUTH_GOOGLE_CLIENT_SECRET")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ) {
+                (Some(id), Some(secret)) => Some((id, secret)),
+                _ => None,
+            },
+            oauth_microsoft: match (
+                std::env::var("OAUTH_MICROSOFT_CLIENT_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                std::env::var("OAUTH_MICROSOFT_CLIENT_SECRET")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ) {
+                (Some(id), Some(secret)) => Some((id, secret)),
+                _ => None,
+            },
+            oauth_discord: match (
+                std::env::var("OAUTH_DISCORD_CLIENT_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+                std::env::var("OAUTH_DISCORD_CLIENT_SECRET")
                     .ok()
                     .filter(|s| !s.is_empty()),
             ) {
@@ -95,6 +121,10 @@ pub struct AppState {
     pub oauth_github: Option<crate::routes::oauth::GithubOAuthConfig>,
     /// Google OAuth Client 凭据；None = 未配置，路由返回 404。
     pub oauth_google: Option<crate::routes::oauth::GoogleOAuthConfig>,
+    /// Microsoft OAuth Client 凭据；None = 未配置，路由返回 404。
+    pub oauth_microsoft: Option<crate::routes::oauth::MicrosoftOAuthConfig>,
+    /// Discord OAuth App 凭据；None = 未配置，路由返回 404。
+    pub oauth_discord: Option<crate::routes::oauth::DiscordOAuthConfig>,
     /// 管理端数据库浏览（只读旁路的业务层抽象，不再暴露裸连接池）。
     pub db_browser: Arc<dyn DbBrowser>,
     /// 审计日志仓储（admin db 增删改的证据链写入点）。
@@ -107,9 +137,87 @@ pub struct AppState {
     pub jobs: Arc<Vec<Arc<crate::jobs::JobHandle>>>,
     /// 注册验证码确认尝试限流（6 位码爆破防线）。
     pub confirm_code_limiter: Arc<crate::routes::signup::ConfirmCodeLimiter>,
+    /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
+    pub db_pool: Option<PgPool>,
 }
 
 impl AppState {
+    /// 测试专用：守卫中间件单测用（真 TokenSigner + stub 用户服务，
+    /// 不连 DB、不读环境变量）。正常路径一律走 [`AppState::with_log_buffer`]。
+    #[cfg(test)]
+    pub fn for_guard_test(tokens: rovortex_users::TokenSigner, users: Arc<UserService>) -> Self {
+        use test_support::*;
+
+        Self {
+            users,
+            admin: Arc::new(AdminService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+            )),
+            tokens: Arc::new(tokens),
+            metrics: Arc::new(crate::metrics::Metrics::new()),
+            log_buffer: crate::log_buffer::LogBuffer::new(16),
+            oauth_github: None,
+            oauth_google: None,
+            oauth_microsoft: None,
+            oauth_discord: None,
+            db_browser: Arc::new(NullRepo),
+            audit: Arc::new(NullRepo),
+            mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
+                crate::config::mail_rate_limit_config(),
+            )),
+            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            jobs: Arc::new(Vec::new()),
+            confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: None,
+        }
+    }
+
+    /// 测试专用（不触达 users 业务）：/ready 探针单测用——db_pool=None 断言 503。
+    #[cfg(test)]
+    pub fn for_guard_test_stub_users() -> Self {
+        use test_support::*;
+
+        Self {
+            users: Arc::new(UserService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                "http://localhost:8080".to_string(),
+            )),
+            admin: Arc::new(AdminService::new(
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+                Arc::new(NullRepo),
+            )),
+            tokens: Arc::new(rovortex_users::TokenSigner::new(
+                "test-secret-key-at-least-32-chars-long!!",
+            )),
+            metrics: Arc::new(crate::metrics::Metrics::new()),
+            log_buffer: crate::log_buffer::LogBuffer::new(16),
+            oauth_github: None,
+            oauth_google: None,
+            oauth_microsoft: None,
+            oauth_discord: None,
+            db_browser: Arc::new(NullRepo),
+            audit: Arc::new(NullRepo),
+            mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
+                crate::config::mail_rate_limit_config(),
+            )),
+            settings: Arc::new(rovortex_users::AppSettings::in_memory_for_test()),
+            jobs: Arc::new(Vec::new()),
+            confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: None,
+        }
+    }
+
     /// `log_buffer` 由 main.rs 先构造（要装进 tracing subscriber）再传入，
     /// 保证 admin 日志页与 BufferLayer 写的是同一个实例。
     pub async fn with_log_buffer(log_buffer: crate::log_buffer::LogBuffer) -> Self {
@@ -191,6 +299,18 @@ impl AppState {
                     client_secret,
                 }
             }),
+            oauth_microsoft: config.oauth_microsoft.map(|(client_id, client_secret)| {
+                crate::routes::oauth::MicrosoftOAuthConfig {
+                    client_id,
+                    client_secret,
+                }
+            }),
+            oauth_discord: config.oauth_discord.map(|(client_id, client_secret)| {
+                crate::routes::oauth::DiscordOAuthConfig {
+                    client_id,
+                    client_secret,
+                }
+            }),
             db_browser: Arc::new(PgDbBrowser::from_pool(pool.clone())),
             audit: audit_repo.clone(),
             mail_limiter: Arc::new(crate::mail_rate_limit::MailRateLimiter::with_config(
@@ -199,6 +319,7 @@ impl AppState {
             settings,
             jobs,
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
+            db_pool: Some(pool.clone()),
         }
     }
 }
@@ -242,5 +363,252 @@ impl Default for AppState {
     fn default() -> Self {
         // Default 只能在同步上下文构造；正常路径走 main 里的 async new()。
         panic!("use AppState::new().await in async context")
+    }
+}
+
+/// [`AppState::for_guard_test`] 的空实现桩：守卫单测不触达这些仓储，
+/// 全部 unimplemented!（误触达即测试失败，fail loudly）。
+#[cfg(test)]
+pub(crate) mod test_support {
+    use async_trait::async_trait;
+    use rovortex_users::{
+        AuditRepository, DbBrowseError, DbBrowser, EmailVerificationRepository, ExternalIdentity,
+        LoginGuard, MailError, MailSender, NewAuditLog, NewEmailVerification, NewExternalIdentity,
+        NewRefreshToken, OauthIdentityRepository, ProfilePatch, RefreshTokenRepository, SessionView,
+        User, UserError, VerificationPurpose,
+    };
+    use uuid::Uuid;
+
+    /// 单一空壳：实现全部守卫测试外围 trait（仅 append 有真实 no-op 行为，
+    /// 其余 unimplemented!）。
+    pub struct NullRepo;
+
+    #[async_trait]
+    impl rovortex_users::UserRepository for NullRepo {
+        async fn create(&self, _: rovortex_users::NewUser) -> Result<User, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_username(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_email(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_login(&self, _: &str) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn find_by_id(&self, _: Uuid) -> Result<Option<User>, UserError> {
+            unimplemented!()
+        }
+        async fn update_password_hash(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn mark_email_verified(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_email(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_username(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_profile(&self, _: Uuid, _: &ProfilePatch) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn is_admin(&self, _: Uuid) -> Result<bool, UserError> {
+            unimplemented!()
+        }
+        async fn list_users(
+            &self,
+            _: Option<&str>,
+            _: i64,
+            _: i64,
+        ) -> Result<Vec<User>, UserError> {
+            unimplemented!()
+        }
+        async fn count_users(&self, _: Option<&str>) -> Result<i64, UserError> {
+            unimplemented!()
+        }
+        async fn set_status(&self, _: Uuid, _: i16) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn soft_delete(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn restore(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn promote_admin(&self, _: Uuid) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn count_audit_by_action(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<Vec<(String, i64)>, UserError> {
+            unimplemented!()
+        }
+        async fn purge_deleted_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl RefreshTokenRepository for NullRepo {
+        async fn insert(&self, _: NewRefreshToken) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn find_active_by_hash(&self, _: &str) -> Result<Option<(Uuid, String)>, UserError> {
+            unimplemented!()
+        }
+        async fn consume_and_rotate(
+            &self,
+            _: &str,
+            _: NewRefreshToken,
+        ) -> Result<Option<rovortex_users::ConsumedSession>, UserError> {
+            unimplemented!()
+        }
+        async fn revoke_by_hash(&self, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn revoke_all_for_user(&self, _: Uuid) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+        async fn list_active_for_user(&self, _: Uuid) -> Result<Vec<SessionView>, UserError> {
+            unimplemented!()
+        }
+        async fn revoke_by_id(&self, _: Uuid, _: Uuid) -> Result<bool, UserError> {
+            unimplemented!()
+        }
+        async fn purge_expired_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl EmailVerificationRepository for NullRepo {
+        async fn insert(&self, _: NewEmailVerification) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn consume_by_hash(
+            &self,
+            _: &str,
+        ) -> Result<Option<(String, VerificationPurpose, Option<Uuid>)>, UserError> {
+            unimplemented!()
+        }
+        async fn purge_stale_before(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<u64, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl AuditRepository for NullRepo {
+        async fn append(&self, _: NewAuditLog) -> Result<(), UserError> {
+            Ok(())
+        }
+        async fn list_for_user(
+            &self,
+            _: Uuid,
+            _: i64,
+        ) -> Result<Vec<rovortex_users::AuditEntry>, UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl OauthIdentityRepository for NullRepo {
+        async fn find_by_external(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<ExternalIdentity>, UserError> {
+            unimplemented!()
+        }
+        async fn create_for_user(
+            &self,
+            _: NewExternalIdentity,
+        ) -> Result<ExternalIdentity, UserError> {
+            unimplemented!()
+        }
+        async fn list_for_user(&self, _: Uuid) -> Result<Vec<ExternalIdentity>, UserError> {
+            unimplemented!()
+        }
+        async fn remove(&self, _: Uuid, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn update_raw_profile(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Option<serde_json::Value>,
+        ) -> Result<(), UserError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl MailSender for NullRepo {
+        async fn send(&self, _: &str, _: &str, _: &str) -> Result<(), MailError> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl LoginGuard for NullRepo {
+        async fn check(&self, _: &str) -> Result<(), UserError> {
+            unimplemented!()
+        }
+        async fn record_failure(&self, _: &str) {}
+        async fn record_success(&self, _: &str) {}
+    }
+
+    #[async_trait]
+    impl DbBrowser for NullRepo {
+        async fn list_tables(&self) -> Result<Vec<rovortex_users::TableSummary>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn describe(&self, _: &str) -> Result<Vec<rovortex_users::ColumnInfo>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn browse_rows(
+            &self,
+            _: &rovortex_users::BrowseParams,
+        ) -> Result<Vec<serde_json::Value>, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn count_rows(&self, _: &str, _: &str) -> Result<i64, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn insert_row(
+            &self,
+            _: &str,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<Uuid, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn update_row(
+            &self,
+            _: &str,
+            _: Uuid,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<u64, DbBrowseError> {
+            unimplemented!()
+        }
+        async fn delete_row(
+            &self,
+            _: &str,
+            _: Uuid,
+            _: rovortex_users::RowWrite<'_>,
+        ) -> Result<u64, DbBrowseError> {
+            unimplemented!()
+        }
     }
 }

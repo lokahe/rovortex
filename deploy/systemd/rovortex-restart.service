@@ -1,0 +1,15 @@
+[Unit]
+# 由 rovortex-restart.path 触发：admin 配置页请求重启 rovortex 容器。
+# restart: unless-stopped 的容器用 compose up -d 重建即可应用新 .env。
+# 只动 rovortex 一个服务，不触碰 pg。
+Description=Restart rovortex container (triggered by rovortex-restart.path)
+
+[Service]
+Type=oneshot
+# /srv/rovortex 是 compose 项目目录（.env、docker-compose.yml 所在）
+WorkingDirectory=/srv/rovortex
+# && 保证 up 成功才删 marker；up 失败 marker 留着，path unit 的触发状态保持 active，
+# 配合 Restart 重试直到成功（重试间隔由 RestartSec 控制）。
+ExecStart=/bin/sh -c '/usr/bin/docker compose up -d --no-build rovortex && rm -f /srv/rovortex/.restart-request'
+Restart=on-failure
+RestartSec=10s

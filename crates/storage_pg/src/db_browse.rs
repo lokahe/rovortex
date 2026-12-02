@@ -9,8 +9,9 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use rovortex_users::audit::NewAuditLog;
 use rovortex_users::db_browse::{
-    BROWSABLE_TABLES, BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, TableSummary,
+    BROWSABLE_TABLES, BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, RowWrite, TableSummary,
 };
 
 pub struct PgDbBrowser {
@@ -141,11 +142,11 @@ impl DbBrowser for PgDbBrowser {
     /// 值统一按 TEXT 绑定，由 `CAST($n AS <列类型>)` 转成目标类型——
     /// serde_json::Value 直接绑定会被 sqlx 声明成 jsonb，遇到 varchar/bool/
     /// timestamptz 列必然报类型不符。列类型来自 describe（information_schema）。
-    async fn insert_row(
-        &self,
-        table: &str,
-        columns: &[(String, Value)],
-    ) -> Result<Uuid, DbBrowseError> {
+    ///
+    /// 行级写全部走「变更 + 审计同事务」：审计 INSERT 失败则整个事务回滚，
+    /// 杜绝"改了数据但没留审计"（issue #13）。
+    async fn insert_row(&self, table: &str, write: RowWrite<'_>) -> Result<Uuid, DbBrowseError> {
+        let columns = write.columns;
         let types = self.column_types(table, columns).await?;
         let id = Uuid::now_v7();
         let placeholders: Vec<String> = columns
@@ -159,21 +160,28 @@ impl DbBrowser for PgDbBrowser {
             names.join(", "),
             placeholders.join(", "),
         );
+
+        let mut tx = self.pool.begin().await.map_err(DbBrowseError::database)?;
         let mut q = sqlx::query_scalar::<_, Uuid>(&sql).bind(id);
         for (_, v) in columns {
             q = q.bind(value_as_text(v));
         }
-        q.fetch_one(&self.pool)
+        let row_id = q
+            .fetch_one(&mut *tx)
             .await
-            .map_err(DbBrowseError::database)
+            .map_err(DbBrowseError::database)?;
+        append_audit(&mut tx, &write.audit).await?;
+        tx.commit().await.map_err(DbBrowseError::database)?;
+        Ok(row_id)
     }
 
     async fn update_row(
         &self,
         table: &str,
         id: Uuid,
-        columns: &[(String, Value)],
+        write: RowWrite<'_>,
     ) -> Result<u64, DbBrowseError> {
+        let columns = write.columns;
         let types = self.column_types(table, columns).await?;
         let sets: Vec<String> = columns
             .iter()
@@ -182,24 +190,63 @@ impl DbBrowser for PgDbBrowser {
             .collect();
         let id_ph = columns.len() + 1;
         let sql = format!("UPDATE {table} SET {} WHERE id = ${id_ph}", sets.join(", "));
+
+        let mut tx = self.pool.begin().await.map_err(DbBrowseError::database)?;
         let mut q = sqlx::query(&sql);
         for (_, v) in columns {
             q = q.bind(value_as_text(v));
         }
         let res = q
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(DbBrowseError::database)?;
-        Ok(res.rows_affected())
+        let affected = res.rows_affected();
+        if affected > 0 {
+            append_audit(&mut tx, &write.audit).await?;
+        }
+        tx.commit().await.map_err(DbBrowseError::database)?;
+        Ok(affected)
     }
 
-    async fn delete_row(&self, table: &str, id: Uuid) -> Result<u64, DbBrowseError> {
+    async fn delete_row(
+        &self,
+        table: &str,
+        id: Uuid,
+        write: RowWrite<'_>,
+    ) -> Result<u64, DbBrowseError> {
+        let mut tx = self.pool.begin().await.map_err(DbBrowseError::database)?;
         let res = sqlx::query(&format!("DELETE FROM {table} WHERE id = $1"))
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(DbBrowseError::database)?;
-        Ok(res.rows_affected())
+        let affected = res.rows_affected();
+        if affected > 0 {
+            append_audit(&mut tx, &write.audit).await?;
+        }
+        tx.commit().await.map_err(DbBrowseError::database)?;
+        Ok(affected)
     }
+}
+
+/// 审计条目落库（事务内执行；与业务写同生共死）。
+/// action 是业务层枚举的字符串形式（audit_logs.action 为 TEXT 列）。
+async fn append_audit(
+    tx: &mut sqlx::PgConnection,
+    entry: &NewAuditLog,
+) -> Result<(), DbBrowseError> {
+    sqlx::query(
+        "INSERT INTO audit_logs (id, user_id, action, detail, client_ip)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(entry.user_id)
+    .bind(entry.action.as_str())
+    .bind(&entry.detail)
+    .bind(&entry.client_ip)
+    .execute(tx)
+    .await
+    .map_err(DbBrowseError::database)?;
+    Ok(())
 }

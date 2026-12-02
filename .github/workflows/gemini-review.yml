@@ -1,0 +1,77 @@
+name: '🔎 Gemini Review'
+
+# PR review bot（issue #19）：PR 打开时自动 review，PR 内评论 @gemini-cli /review 手动触发。
+# 凭据模型：无 GitHub App（vars.APP_ID 未配置），用内置 GITHUB_TOKEN 发评论；
+# Gemini 侧用 secrets.GEMINI_API_KEY（Google AI Studio 免费额度）。
+# run-gemini-cli 固定到 commit SHA（同 deploy.yml issue #9 规矩）。
+
+on:
+  pull_request:
+    types:
+      - 'opened'
+      - 'reopened'
+  pull_request_review_comment:
+    types:
+      - 'created'
+
+concurrency:
+  group: 'gemini-review-${{ github.event.pull_request.number }}'
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: 'bash'
+
+jobs:
+  review:
+    # fork PR 没有 secrets 权限，跳过（避免白跑 + 防刷额度）
+    if: github.event.pull_request.head.repo.fork == false
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    permissions:
+      contents: 'read'
+      pull-requests: 'write'
+    steps:
+      - name: 'Checkout repository'
+        uses: 'actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3' # ratchet:actions/checkout@v6.0.0
+        with:
+          persist-credentials: 'false'
+
+      - name: 'Prepare prompt context'
+        run: |-
+          mkdir -p .gemini
+          jq -n \
+            --arg repo "${REPOSITORY}" \
+            --arg pr "${PULL_REQUEST_NUMBER}" \
+            '{repository: $repo, pull_request_number: $pr}' > .gemini/context.json
+        env:
+          REPOSITORY: '${{ github.repository }}'
+          PULL_REQUEST_NUMBER: '${{ github.event.pull_request.number }}'
+
+      - name: 'Run Gemini pull request review'
+        uses: 'google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489' # ratchet:google-github-actions/run-gemini-cli@v0.1.22
+        id: 'gemini_pr_review'
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: 'true'
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+          GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
+        with:
+          gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
+          # 锁 0.69.0：0.70.0+ 的 git 安全加固漏配 allowUnsafeConfigPaths，
+          # 装 Git 扩展直接失败（上游 issue #30416，修复 PR #30459 未合并）。
+          gemini_cli_version: '0.69.0'
+          # 2.5 系列对新 API key 已下线（404 引导换 3.8）；pro 高峰期又常年 503。
+          gemini_model: 'gemini-3.8-flash'
+          github_pr_number: '${{ github.event.pull_request.number }}'
+          workflow_name: 'gemini-review'
+          settings: |-
+            {
+              "model": {
+                "maxSessionTurns": 25
+              }
+            }
+          extensions: |
+            [
+              "https://github.com/gemini-cli-extensions/code-review"
+            ]
+          prompt: '/pr-code-review'

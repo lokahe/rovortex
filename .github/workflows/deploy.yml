@@ -17,15 +17,31 @@ jobs:
     # 分支保护要求 test-build-deploy check 在 PR 上出现，workflow 缺 pull_request 触发时 PR 永远 blocked。
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id
     steps:
-      - uses: actions/checkout@v4
+      # 第三方 Actions 固定到完整 commit SHA（issue #9）：tag 可移动，SHA 不可变，
+      # 防上游被攻破时 CI 凭据（DEPLOY_SSH_KEY / GITHUB_TOKEN）落入恶意代码。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # PR 阶段独立验证 admin 前端生产构建（issue #10）：tsc/vite 错误在合并前拦截，
+      # 产物同时作为 rust-embed 的编译期输入（与 Dockerfile web-builder 阶段同路径）。
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20 # 与 Dockerfile node:20-slim 对齐
+          cache: npm
+          cache-dependency-path: web/admin/package-lock.json
+
+      - name: Build admin web
+        working-directory: web/admin
+        run: |
+          npm ci
+          npm run build
 
       - name: Run tests
-        # rust-embed 需要编译期存在的 dist 目录（interpolate $ROVORTEX_ADMIN_DIST）；
-        # 测试不需要真实前端产物（真实产物在 Docker web-builder 阶段产出），空目录即可。
-        run: |
-          mkdir -p web/admin/dist
-          export ROVORTEX_ADMIN_DIST="$PWD/web/admin/dist"
-          cargo test --workspace
+        # rust-embed（interpolate-folder-path）在编译期读 env $ROVORTEX_ADMIN_DIST 定位
+        # 嵌入目录——上一步已产出真实前端产物，不再需要空目录 hack。
+        env:
+          ROVORTEX_ADMIN_DIST: ${{ github.workspace }}/web/admin/dist
+        run: cargo test --workspace
 
       - name: Set image tag
         id: tag
@@ -34,7 +50,7 @@ jobs:
 
       - name: Login to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -42,7 +58,7 @@ jobs:
 
       - name: Build and push image
         if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: crates/gateway_api/Dockerfile
@@ -53,7 +69,7 @@ jobs:
 
       - name: Deploy to cloud-01
         if: github.event_name != 'pull_request'
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}

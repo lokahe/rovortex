@@ -19,11 +19,10 @@ impl PgSettingsStore {
 #[async_trait::async_trait]
 impl SettingsStore for PgSettingsStore {
     async fn load_all(&self) -> Result<HashMap<String, String>, SettingsError> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT key, value FROM app_settings")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| SettingsError(e.to_string()))?;
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM app_settings")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| SettingsError(e.to_string()))?;
         Ok(rows.into_iter().collect())
     }
 

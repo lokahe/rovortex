@@ -64,7 +64,7 @@ rovortex/
                 ├── health.rs        # GET  /health
                 ├── users.rs         # 注册 / 登录接口
                 ├── session.rs       # 刷新 / 吊销会话
-                ├── oauth.rs         # GitHub OAuth 授权 / 回调
+                ├── oauth.rs         # GitHub/Google/Microsoft/Discord OAuth 授权 / 回调
                 └── magic.rs         # Magic Link 请求 / 验证
 ```
 
@@ -77,7 +77,7 @@ rovortex/
 | 异步运行时 | Tokio | 工业界事实标准 |
 | 数据库 | PostgreSQL + sqlx（编译期校验 SQL） | 迁移随应用启动自动执行 |
 | 密码哈希 | Argon2id（argon2 crate） | OWASP 推荐，PHC 格式自嵌盐与参数 |
-| 认证 | JWT access + refresh 轮换；GitHub OAuth；邮箱 Magic Link | 全程免密可选 |
+| 认证 | JWT access + refresh 轮换；GitHub/Google/Microsoft/Discord OAuth；邮箱 Magic Link | 全程免密可选 |
 | 邮件 | Resend HTTP API | 域名已验证 |
 | ID 生成 | UUID v7 | 时间有序，数据库索引友好 |
 | 错误处理 | thiserror | 领域错误定义 |
@@ -116,8 +116,11 @@ curl -X POST http://localhost:8080/api/users/login `
   -H "Content-Type: application/json" `
   -d '{"login":"alice@example.com","password":"Str0ng-pass!"}'
 
-# GitHub OAuth（浏览器打开，302 跳 GitHub 授权页；需配置 OAUTH_GITHUB_CLIENT_ID/SECRET）
+# OAuth 登录（浏览器打开，302 跳对应平台授权页；需配置对应 OAUTH_*_CLIENT_ID/SECRET）
 start http://localhost:8080/api/auth/oauth/github
+start http://localhost:8080/api/auth/oauth/google
+start http://localhost:8080/api/auth/oauth/microsoft
+start http://localhost:8080/api/auth/oauth/discord
 
 # Magic Link（响应恒为 202；未知邮箱会在点击链接时自动注册——防枚举）
 curl -X POST http://localhost:8080/api/auth/magic-link `
@@ -135,6 +138,9 @@ curl -X POST http://localhost:8080/api/auth/magic-link `
 | `/api/auth/verify-email/request` · `/confirm` | POST / GET | 邮箱验证 |
 | `/api/auth/email-change/confirm` | GET | 改邮箱确认 |
 | `/api/auth/oauth/github` · `/callback` | GET | GitHub OAuth 登录 |
+| `/api/auth/oauth/google` · `/callback` | GET | Google OAuth 登录 |
+| `/api/auth/oauth/microsoft` · `/callback` | GET | Microsoft OAuth 登录 |
+| `/api/auth/oauth/discord` · `/callback` | GET | Discord OAuth 登录 |
 | `/api/auth/magic-link` · `/verify` | POST / GET | Magic Link 登录 |
 | `/api/auth/password-reset/request` · `/confirm` | POST / GET | 找回密码（响应恒 202，防枚举） |
 | `/api/auth/account/delete` · `/confirm-deletion` | POST / GET | 账号注销（软删 + 30 天冷静期，会话全吊销） |

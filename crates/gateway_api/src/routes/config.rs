@@ -2,7 +2,8 @@
 //!
 //! 容器把宿主机 `/srv/rovortex` 以 rw 挂到 `/app/config`（docker-compose.yml），
 //! `.env` 即 `/app/config/.env`。GET 解析展示，PUT 整体写回 + 写审计。
-//! 生效仍需重启容器：重启接口单独走 docker.sock（restart_container）。
+//! 生效仍需重启容器：重启接口写 marker 文件，由宿主机 systemd path unit
+//! 执行实际重启（无 docker.sock，issue #18）。
 //!
 //! 安全边界：仅 require_admin 可达；secret 值 GET 时脱敏，
 //! PUT 时「仍为脱敏占位符」的 secret 字段保留原值不覆盖。
@@ -30,6 +31,8 @@ const SECRET_KEYS: &[&str] = &[
     "RESEND_API_KEY",
     "OAUTH_GITHUB_CLIENT_SECRET",
     "OAUTH_GOOGLE_CLIENT_SECRET",
+    "OAUTH_MICROSOFT_CLIENT_SECRET",
+    "OAUTH_DISCORD_CLIENT_SECRET",
 ];
 /// 脱敏占位符；PUT 回传该值 = 用户没改，保留磁盘原值。
 pub const REDACTED: &str = "••••••••（未修改）";
@@ -50,6 +53,16 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
     ),
     ("OAUTH_GOOGLE_CLIENT_ID", "Google OAuth Client ID"),
     ("OAUTH_GOOGLE_CLIENT_SECRET", "Google OAuth Client Secret"),
+    (
+        "OAUTH_MICROSOFT_CLIENT_ID",
+        "Microsoft OAuth Client ID（Azure 应用）",
+    ),
+    (
+        "OAUTH_MICROSOFT_CLIENT_SECRET",
+        "Microsoft OAuth Client Secret",
+    ),
+    ("OAUTH_DISCORD_CLIENT_ID", "Discord OAuth Client ID"),
+    ("OAUTH_DISCORD_CLIENT_SECRET", "Discord OAuth Client Secret"),
     (
         "ROVORTEX_ADMIN_EMAILS",
         "管理员邮箱名单（逗号分隔；启动时提升 is_admin）",
@@ -86,6 +99,8 @@ pub const KEY_GROUPS: &[(&str, &str)] = &[
     ("RESEND_API_KEY", "安全凭据"),
     ("OAUTH_GITHUB_CLIENT_SECRET", "安全凭据"),
     ("OAUTH_GOOGLE_CLIENT_SECRET", "安全凭据"),
+    ("OAUTH_MICROSOFT_CLIENT_SECRET", "安全凭据"),
+    ("OAUTH_DISCORD_CLIENT_SECRET", "安全凭据"),
     // ── 邮件 ──
     ("ROVORTEX_MAIL_FROM", "邮件"),
     ("ROVORTEX_VERIFY_URL_BASE", "邮件"),
@@ -99,6 +114,8 @@ pub const KEY_GROUPS: &[(&str, &str)] = &[
     // ── OAuth 登录 ──
     ("OAUTH_GITHUB_CLIENT_ID", "OAuth 登录"),
     ("OAUTH_GOOGLE_CLIENT_ID", "OAuth 登录"),
+    ("OAUTH_MICROSOFT_CLIENT_ID", "OAuth 登录"),
+    ("OAUTH_DISCORD_CLIENT_ID", "OAuth 登录"),
     // ── 会话与账号 ──
     ("ROVORTEX_REFRESH_TTL_DAYS", "会话与账号"),
     ("ROVORTEX_EMAIL_VERIFICATION_TTL_MINS", "会话与账号"),
@@ -148,6 +165,10 @@ const WIRED_KEYS: &[&str] = &[
     "OAUTH_GITHUB_CLIENT_SECRET",
     "OAUTH_GOOGLE_CLIENT_ID",
     "OAUTH_GOOGLE_CLIENT_SECRET",
+    "OAUTH_MICROSOFT_CLIENT_ID",
+    "OAUTH_MICROSOFT_CLIENT_SECRET",
+    "OAUTH_DISCORD_CLIENT_ID",
+    "OAUTH_DISCORD_CLIENT_SECRET",
     "ROVORTEX_ADMIN_EMAILS",
     "ROVORTEX_CORS_ORIGINS",
     "ROVORTEX_LOGIN_MAX_FAILURES",
@@ -373,59 +394,91 @@ pub struct RestartResponse {
     pub restarted: bool,
 }
 
-/// POST /api/admin/config/restart —— 重启自身容器（docker.sock 挂载）。
+/// 重启请求 marker 文件（写在 /app/config 即挂载目录内，宿主机侧 systemd
+/// path unit 监听到出现后执行 `docker compose up -d rovortex` 并删除该文件）。
+/// 宿主机侧没装 path unit 时文件无人消费，API 轮询超时返回错误——静默失败显性化。
+const RESTART_MARKER: &str = ".restart-request";
+/// 消费确认轮询：间隔与总时长。
+const RESTART_POLL_INTERVAL_SECS: u64 = 1;
+const RESTART_POLL_MAX_SECS: u64 = 10;
+
+/// POST /api/admin/config/restart —— 请求重启自身容器（无 docker.sock，issue #18）。
+/// 只写 marker 文件，真正的重启由宿主机 systemd path unit 完成。
 /// 自身重启 = 请求方连接会断，前端要按「请求发出即成功」处理。
 pub async fn restart_container(
     State(_state): State<AppState>,
     _admin: AdminUser,
 ) -> Result<Json<RestartResponse>, ApiError> {
-    // HOSTNAME 环境变量由 docker 注入 = 本容器 id。
-    let self_id = std::env::var("HOSTNAME").unwrap_or_default();
-    if self_id.is_empty() {
-        return Err(ApiError::internal(
-            "HOSTNAME not set (not in docker?)".into(),
-        ));
-    }
-    // docker CLI 不在镜像里，直接 HTTP 打 docker.sock（API: POST /containers/{id}/restart）。
-    // 阻塞 IO 扔 blocking 线程；Windows 本地构建时走 stub（生产只在 Linux 容器跑）。
-    #[cfg(unix)]
-    let restart =
-        tokio::task::spawn_blocking(move || docker_sock_restart("/var/run/docker.sock", &self_id))
-            .await
-            .map_err(|e| ApiError::internal(format!("restart task failed: {e}")))?;
-    #[cfg(not(unix))]
-    let restart: Result<(), ApiError> = Err(ApiError::internal(
-        "docker.sock restart only works on Linux (server) builds".into(),
-    ));
+    let marker = env_path().join(RESTART_MARKER);
+    // 阻塞 IO 扔 blocking 线程（含消费确认轮询）
+    let restart = tokio::task::spawn_blocking(move || request_restart_via_marker(&marker))
+        .await
+        .map_err(|e| ApiError::internal(format!("restart task failed: {e}")))?;
     restart.map(|_| Json(RestartResponse { restarted: true }))
 }
 
-/// 裸 HTTP over Unix socket 调 docker API 重启容器。
-#[cfg(unix)]
-fn docker_sock_restart(sock_path: &str, container_id: &str) -> Result<(), ApiError> {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
+/// 写 marker 文件并等待宿主机消费（文件消失 = path unit 已接手重启）。
+/// 纯文件 IO，跨平台（生产 Linux 容器 + 本地 Windows 测试）。
+fn request_restart_via_marker(marker: &std::path::Path) -> Result<(), ApiError> {
+    std::fs::write(marker, b"restart\n")
+        .map_err(|e| ApiError::internal(format!("cannot write {RESTART_MARKER}: {e}")))?;
+    // 消费确认：轮询文件消失。若 10s 内没被删，说明宿主机没装 path unit，
+    // 报错而不是假装成功。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(RESTART_POLL_MAX_SECS);
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_secs(RESTART_POLL_INTERVAL_SECS));
+        if !marker.exists() {
+            return Ok(());
+        }
+    }
+    let _ = std::fs::remove_file(marker);
+    Err(ApiError::internal(format!(
+        "{RESTART_MARKER} not consumed within {RESTART_POLL_MAX_SECS}s \
+         — host systemd path unit missing? (deploy/rovortex-restart.path)"
+    )))
+}
 
-    let mut stream = UnixStream::connect(sock_path)
-        .map_err(|e| ApiError::internal(format!("cannot open docker.sock: {e}")))?;
-    let req = format!(
-        "POST /v1.43/containers/{container_id}/restart?t=10 HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    );
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| ApiError::internal(format!("docker.sock write: {e}")))?;
-    let mut buf = [0u8; 1024];
-    let n = stream
-        .read(&mut buf)
-        .map_err(|e| ApiError::internal(format!("docker.sock read: {e}")))?;
-    let resp = String::from_utf8_lossy(&buf[..n]);
-    // 容器重启会掐断自身，响应可能读到一半就断——2xx 开头即算成功。
-    if resp.starts_with("HTTP/1.1 2") {
-        Ok(())
-    } else {
-        Err(ApiError::internal(format!(
-            "docker restart failed: {}",
-            resp.lines().next().unwrap_or("")
-        )))
+#[cfg(test)]
+mod restart_marker_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn writes_marker_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(RESTART_MARKER);
+        // 模拟 path unit 已接手：写盘后立刻在另一线程删掉文件
+        let consumer = marker.clone();
+        let deleter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::remove_file(&consumer).unwrap();
+        });
+        let result = request_restart_via_marker(&marker);
+        deleter.join().unwrap();
+        assert!(result.is_ok(), "marker consumed in time → Ok");
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn times_out_when_marker_not_consumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(RESTART_MARKER);
+        let result = request_restart_via_marker(&marker);
+        // 超时路径会清掉 marker（不留垃圾文件），并报「宿主机没装 path unit」
+        assert!(result.is_err());
+        let msg = format!("{:?}", result.unwrap_err());
+        assert!(msg.contains("not consumed"), "unexpected: {msg}");
+        assert!(msg.contains("rovortex-restart.path"), "unexpected: {msg}");
+        assert!(!marker.exists(), "timeout path must clean up marker");
+    }
+
+    #[test]
+    fn write_failure_is_reported() {
+        // 不可写的位置：一个不存在的目录
+        let marker = std::path::Path::new("/nonexistent-dir-rovortex/.restart-request");
+        let result = request_restart_via_marker(marker);
+        assert!(result.is_err());
+        let msg = format!("{:?}", result.unwrap_err());
+        assert!(msg.contains("cannot write"), "unexpected: {msg}");
     }
 }

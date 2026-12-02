@@ -2,7 +2,7 @@ use super::*;
 use crate::domain::NewUser;
 use crate::email_verification::VerificationPurpose;
 use crate::oauth_identity::{ExternalIdentity, ExternalProfile, NewExternalIdentity};
-use crate::refresh_token::NewRefreshToken;
+use crate::refresh_token::{ConsumedSession, NewRefreshToken};
 use crate::repository::UserRepository;
 use chrono::{Duration, Utc};
 use std::collections::HashMap;
@@ -269,10 +269,7 @@ impl UserRepository for TestRepository {
         let mut email_index = self.email_index.lock().unwrap();
         let doomed: Vec<Uuid> = store
             .values()
-            .filter(|u| {
-                u.status == 2
-                    && u.deleted_at.is_some_and(|d| d < cutoff)
-            })
+            .filter(|u| u.status == 2 && u.deleted_at.is_some_and(|d| d < cutoff))
             .map(|u| u.id)
             .collect();
         for id in &doomed {
@@ -354,10 +351,7 @@ impl EmailVerificationRepository for TestVerificationRepository {
         }
     }
 
-    async fn purge_stale_before(
-        &self,
-        cutoff: chrono::DateTime<Utc>,
-    ) -> Result<u64, UserError> {
+    async fn purge_stale_before(&self, cutoff: chrono::DateTime<Utc>) -> Result<u64, UserError> {
         let mut tokens = self.tokens.lock().unwrap();
         let before = tokens.len();
         // 内存桩没有 consumed_at 时间戳：消费行按立即过期处理（end=cutoff 即可清除），
@@ -370,11 +364,22 @@ impl EmailVerificationRepository for TestVerificationRepository {
     }
 }
 
-/// 内存 refresh token 仓储：模拟 PG 实现的语义（哈希查找、吊销、会话列表）。
+/// 内存 refresh token 仓储：模拟 PG 实现的语义（哈希查找、吊销、会话列表、
+/// 原子轮换）。轮换用单一 Mutex 模拟 PG 行锁的串行化——并发 consume_and_rotate
+/// 恰好一个成功，其余拿 None。用户查询经注入的 `Arc<TestRepository>`（与生产
+/// 实现同构：轮换事务内聚在仓储，跨表读 users 是原子性前提）。
 struct TestRefreshRepository {
-    tokens: Mutex<HashMap<String, (Uuid, chrono::DateTime<Utc>)>>, // hash -> (user, expires)
+    /// hash -> (user_id, expires_at)；与 PG 同构的 token 行。
+    tokens: Mutex<HashMap<String, (Uuid, chrono::DateTime<Utc>)>>,
+    /// 已吊销 hash（revoked_at IS NOT NULL）。
     revoked: Mutex<std::collections::HashSet<String>>,
+    /// token hash -> 会话行（id, created）—— insert 的行映射，踢设备用。
     sessions: Mutex<HashMap<Uuid, (Uuid, chrono::DateTime<Utc>)>>, // id -> (user, created)
+    /// 可编程故障注入：true 时 insert 步失败（测轮换回滚）。
+    fail_insert: std::sync::atomic::AtomicBool,
+    /// 可编程故障注入：其中的 user_id 在事务内"查不到"（模拟用户被删）。
+    drop_users: Mutex<std::collections::HashSet<Uuid>>,
+    users: Option<Arc<TestRepository>>,
 }
 
 impl TestRefreshRepository {
@@ -383,13 +388,45 @@ impl TestRefreshRepository {
             tokens: Mutex::new(HashMap::new()),
             revoked: Mutex::new(std::collections::HashSet::new()),
             sessions: Mutex::new(HashMap::new()),
+            fail_insert: std::sync::atomic::AtomicBool::new(false),
+            drop_users: Mutex::new(std::collections::HashSet::new()),
+            users: None,
         }
+    }
+
+    /// 注入用户仓储（轮换事务内查用户；构造方在 service() 里接线）。
+    fn with_users(self, users: Arc<TestRepository>) -> Self {
+        Self {
+            users: Some(users),
+            ..self
+        }
+    }
+
+    /// 暴露给测试：让用户查询在事务内"找不到"该用户（模拟用户被删）。
+    fn drop_user(&self, id: Uuid) {
+        self.drop_users.lock().unwrap().insert(id);
+    }
+
+    /// 暴露给测试：下一次 insert 失败（模拟新 token 写库故障）。
+    fn fail_next_insert(&self) {
+        self.fail_insert.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// 暴露给测试：旧 token 是否已被吊销（轮换回滚断言用）。
+    fn is_revoked(&self, hash: &str) -> bool {
+        self.revoked.lock().unwrap().contains(hash)
     }
 }
 
 #[async_trait::async_trait]
 impl RefreshTokenRepository for TestRefreshRepository {
     async fn insert(&self, token: NewRefreshToken) -> Result<(), UserError> {
+        if self
+            .fail_insert
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(UserError::Hashing("injected insert failure".into()));
+        }
         self.tokens
             .lock()
             .unwrap()
@@ -414,6 +451,65 @@ impl RefreshTokenRepository for TestRefreshRepository {
             .get(token_hash)
             .filter(|(_, exp)| *exp > Utc::now())
             .map(|(uid, _)| (*uid, token_hash.to_string())))
+    }
+
+    /// 与 PG 同语义：单锁串行化模拟行锁；查用户失败/不存在 → 回滚（不吊销）；
+    /// insert 失败 → 回滚（不吊销）。
+    async fn consume_and_rotate(
+        &self,
+        token_hash: &str,
+        new_token: NewRefreshToken,
+    ) -> Result<Option<ConsumedSession>, UserError> {
+        // 1. 判定即消费（锁内判定+取 user_id，await 前放锁 = PG 行锁语义的简化：
+        //    判定到提交之间无并发插入窗口，因为桩内所有写路径都在同一把锁下）。
+        let user_id = {
+            let mut tokens = self.tokens.lock().unwrap();
+            let active = !self.revoked.lock().unwrap().contains(token_hash)
+                && tokens
+                    .get(token_hash)
+                    .is_some_and(|(_, exp)| *exp > Utc::now());
+            if !active {
+                return Ok(None);
+            }
+            tokens.get(token_hash).unwrap().0
+        };
+
+        // 2. 同"事务"查用户（drop_users 模拟用户被删）。
+        let dropped = self.drop_users.lock().unwrap().contains(&user_id);
+        let user = match (&self.users, dropped) {
+            (_, true) | (None, _) => None,
+            (Some(users), false) => users.find_by_id(user_id).await?,
+        };
+        let Some(user) = user else {
+            // 回滚：token 未消费
+            return Err(UserError::UserNotFound);
+        };
+
+        // 3. 插新 token + 吊销旧 token（fail_insert 模拟写库故障 → 回滚）。
+        if self
+            .fail_insert
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(UserError::Hashing("injected insert failure".into()));
+        }
+        {
+            let mut tokens = self.tokens.lock().unwrap();
+            tokens.insert(new_token.token_hash.clone(), (user_id, new_token.expires_at));
+            self.revoked
+                .lock()
+                .unwrap()
+                .insert(token_hash.to_string());
+        }
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(new_token.id, (user_id, Utc::now()));
+
+        Ok(Some(ConsumedSession {
+            user,
+            new_refresh_token: new_token.raw,
+            refresh_expires_at: new_token.expires_at,
+        }))
     }
 
     async fn revoke_by_hash(&self, token_hash: &str) -> Result<(), UserError> {
@@ -467,10 +563,7 @@ impl RefreshTokenRepository for TestRefreshRepository {
         }
     }
 
-    async fn purge_expired_before(
-        &self,
-        cutoff: chrono::DateTime<Utc>,
-    ) -> Result<u64, UserError> {
+    async fn purge_expired_before(&self, cutoff: chrono::DateTime<Utc>) -> Result<u64, UserError> {
         let mut tokens = self.tokens.lock().unwrap();
         // 与 PG 实现一致：只删过期的 token 行，不动 sessions 表。
         let before = tokens.len();
@@ -481,6 +574,28 @@ impl RefreshTokenRepository for TestRefreshRepository {
 
 fn service() -> UserService {
     service_with_mail(TestMailSender::default()).0
+}
+
+/// service + 具体 refresh 仓储句柄：轮换事务测试需要故障注入点。
+fn service_with_refresh() -> (UserService, Arc<TestRefreshRepository>) {
+    let mail = Arc::new(TestMailSender::default());
+    let mut config = crate::service::UserServiceConfig::default();
+    let repo = Arc::new(TestRepository::new());
+    let refresh_repo = Arc::new(TestRefreshRepository::new().with_users(repo.clone()));
+    (
+        UserService::with_config(
+            repo as Arc<dyn UserRepository>,
+            refresh_repo.clone() as Arc<dyn RefreshTokenRepository>,
+            Arc::new(TestVerificationRepository::new()),
+            mail as Arc<dyn MailSender>,
+            Arc::new(NoopLoginGuard),
+            Arc::new(TestAuditRepository::default()),
+            Arc::new(TestIdentityRepository::new()),
+            "http://localhost:8080".to_string(),
+            config,
+        ),
+        refresh_repo,
+    )
 }
 
 fn service_with_mail(mail: TestMailSender) -> (UserService, Arc<TestMailSender>) {
@@ -495,10 +610,13 @@ fn service_with_channels(
     let mail = Arc::new(mail);
     let mut config = crate::service::UserServiceConfig::default();
     config.email_channels = email_channels;
+    let repo = Arc::new(TestRepository::new());
+    // 轮换事务需要读用户：与主仓储共享同一份内存数据（对齐 PG 跨表读语义）。
+    let refresh_repo = Arc::new(TestRefreshRepository::new().with_users(repo.clone()));
     (
         UserService::with_config(
-            Arc::new(TestRepository::new()),
-            Arc::new(TestRefreshRepository::new()),
+            repo as Arc<dyn UserRepository>,
+            refresh_repo as Arc<dyn RefreshTokenRepository>,
             Arc::new(TestVerificationRepository::new()),
             mail.clone() as Arc<dyn MailSender>,
             Arc::new(NoopLoginGuard),
@@ -510,7 +628,6 @@ fn service_with_channels(
         mail,
     )
 }
-
 /// 收集审计事件的桩（供断言）。
 #[derive(Default)]
 struct TestAuditRepository {
@@ -772,6 +889,108 @@ async fn refresh_rotates_token_and_old_becomes_invalid() {
     );
 }
 
+/// issue #14 验收 1：同一旧 token 并发刷新，恰好一个成功（内存桩以单锁模拟
+/// PG 行锁串行化；真实并发竞争由 PG 集成验证）。
+#[tokio::test]
+async fn concurrent_refresh_exactly_one_wins() {
+    let svc = service();
+    let s1 = svc
+        .register(
+            Some("gail"),
+            "gail@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+
+    let ctx = SessionContext::default();
+    let (r1, r2) = tokio::join!(
+        svc.refresh(&s1.refresh_token, "127.0.0.1", &ctx),
+        svc.refresh(&s1.refresh_token, "127.0.0.1", &ctx)
+    );
+    assert!(
+        r1.is_ok() ^ r2.is_ok(),
+        "exactly one concurrent refresh must win: {r1:?} / {r2:?}"
+    );
+    assert!(matches!(
+        r1.as_ref().err().or(r2.as_ref().err()),
+        Some(UserError::InvalidRefreshToken)
+    ));
+}
+
+/// issue #14 验收 2a：用户被删时轮换整体回滚——旧 token 未被消费（下次仍可
+/// 判定，语义上等于"没刷过"），返回 UserNotFound 而非半状态。
+#[tokio::test]
+async fn refresh_rolls_back_when_user_missing() {
+    let (svc, refresh) = service_with_refresh();
+    let s = svc
+        .register(
+            Some("hank"),
+            "hank@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    refresh.drop_user(s.user.id);
+
+    assert!(matches!(
+        svc.refresh(&s.refresh_token, "127.0.0.1", &SessionContext::default())
+            .await,
+        Err(UserError::UserNotFound)
+    ));
+    // 回滚证据：旧 token 的哈希未被吊销（find_active_by_hash 仍命中）
+    let hash = hash_refresh_token(&s.refresh_token);
+    assert!(
+        !refresh.is_revoked(&hash),
+        "rolled-back rotation must not revoke the old token"
+    );
+    assert!(refresh.find_active_by_hash(&hash).await.unwrap().is_some());
+}
+
+/// issue #14 验收 2b：新 token 插入失败 → 整体回滚，旧 token 未消费，
+/// 客户端重试同一 token 即可恢复。
+#[tokio::test]
+async fn refresh_rolls_back_when_new_token_insert_fails() {
+    let (svc, refresh) = service_with_refresh();
+    let s = svc
+        .register(
+            Some("iris"),
+            "iris@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    refresh.fail_next_insert();
+
+    assert!(
+        svc.refresh(&s.refresh_token, "127.0.0.1", &SessionContext::default())
+            .await
+            .is_err(),
+        "rotation must fail when inserting the new token fails"
+    );
+    let hash = hash_refresh_token(&s.refresh_token);
+    assert!(
+        !refresh.is_revoked(&hash),
+        "failed rotation must not revoke the old token"
+    );
+
+    // 故障解除后，同一旧 token 可成功轮换（未消费 = 可重试）。
+    refresh
+        .fail_insert
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        svc.refresh(&s.refresh_token, "127.0.0.1", &SessionContext::default())
+            .await
+            .is_ok()
+    );
+}
+
 #[tokio::test]
 async fn logout_revokes_and_is_idempotent() {
     let svc = service();
@@ -988,8 +1207,17 @@ async fn register_without_username_generates_unique_from_email() {
         )
         .await
         .unwrap();
-    assert_eq!(s1.user.username, "nina", "generated from email prefix");
-    // 同邮箱前缀再注册：自动加后缀（nina 已被占）
+    assert!(
+        s1.user.username.starts_with("nina"),
+        "generated from email prefix: {}",
+        s1.user.username
+    );
+    assert_eq!(
+        s1.user.username.len(),
+        8,
+        "base(4) + suffix(4) fixed length"
+    );
+    // 同邮箱前缀再注册：同 base 不同后缀（新账号，不是同一用户）
     let s2 = svc
         .register(
             None,
@@ -1000,7 +1228,12 @@ async fn register_without_username_generates_unique_from_email() {
         )
         .await
         .unwrap();
-    assert_eq!(s2.user.username, "nina2", "suffix on conflict");
+    assert_ne!(s2.user.id, s1.user.id);
+    assert!(s2.user.username.starts_with("nina"));
+    assert_ne!(
+        &s2.user.username, &s1.user.username,
+        "same base, new suffix"
+    );
 }
 
 #[tokio::test]
@@ -1159,7 +1392,7 @@ async fn login_failure_counts_toward_lockout_and_success_resets() {
         "http://localhost:8080".to_string(),
     );
     svc.register(
-        None,
+        Some("kate"),
         "kate@example.com",
         "Str0ng-pass!",
         "9.9.9.9",
@@ -1220,7 +1453,7 @@ async fn locked_account_rejects_before_password_check() {
         "http://localhost:8080".to_string(),
     );
     svc.register(
-        None,
+        Some("liam"),
         "liam@example.com",
         "Str0ng-pass!",
         "9.9.9.9",
@@ -1331,7 +1564,7 @@ async fn audit_events_recorded_for_security_actions() {
 
     let s = svc
         .register(
-            None,
+            Some("mona"),
             "mona@example.com",
             "Str0ng-pass!",
             "2.2.2.2",
@@ -1394,7 +1627,7 @@ async fn oauth_new_user_auto_registers_and_logs_in() {
     );
 
     // username 从邮箱前缀推导
-    assert_eq!(s1.user.username, "nina");
+    assert!(s1.user.username.starts_with("nina"));
 
     // 二次登录：同身份直接登录既有账号（不新建用户、身份不重复绑定）
     let s2 = svc
@@ -1460,17 +1693,18 @@ async fn oauth_same_email_merges_into_existing_account() {
 #[tokio::test]
 async fn oauth_username_conflict_gets_suffix() {
     let svc = service();
-    // 占用 nina 用户名
-    svc.register(
-        Some("nina"),
-        "nina-plain@example.com",
-        "Str0ng-pass!",
-        "127.0.0.1",
-        &SessionContext::default(),
-    )
-    .await
-    .unwrap();
-    // GitHub 邮箱前缀同为 nina → 自动去重为 nina2
+    // 占用 nina 用户名（显式注册 nina-plain@example.com）
+    let plain = svc
+        .register(
+            Some("nina"),
+            "nina-plain@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    // GitHub 邮箱前缀同为 nina → 同 base 不同随机后缀
     let s = svc
         .login_with_identity(
             "github",
@@ -1482,7 +1716,9 @@ async fn oauth_username_conflict_gets_suffix() {
         )
         .await
         .unwrap();
-    assert_eq!(s.user.username, "nina2");
+    assert!(s.user.username.starts_with("nina"));
+    assert_eq!(s.user.username.len(), 8);
+    assert_ne!(s.user.username, plain.user.username, "distinct suffix");
 }
 
 #[tokio::test]
@@ -1557,7 +1793,8 @@ async fn magic_link_new_email_registers_and_existing_logs_in() {
     assert_eq!(s.user.email, "rory@example.com");
     assert!(s.user.email_verified);
     assert!(s.user.password_hash.is_none());
-    assert_eq!(s.user.username, "rory");
+    assert!(s.user.username.starts_with("rory"));
+    assert_eq!(s.user.username.len(), 8);
 
     // 同邮箱再次请求 + verify → 登录既有账号
     svc2.request_magic_link("rory@example.com", "6.6.6.6")
@@ -2406,7 +2643,11 @@ async fn signup_code_flow_creates_verified_user() {
         .await
         .unwrap();
     assert!(s.user.email_verified, "signup confirm = verified");
-    assert_eq!(s.user.username, "vada", "auto from email prefix");
+    assert!(
+        s.user.username.starts_with("vada"),
+        "auto from email prefix"
+    );
+    assert_eq!(s.user.username.len(), 8);
     assert!(!s.refresh_token.is_empty());
 
     // 码一次性：复用失败
@@ -2470,7 +2711,8 @@ async fn signup_link_flow_creates_verified_user() {
         .await
         .unwrap();
     assert!(s.user.email_verified);
-    assert_eq!(s.user.username, "wendy");
+    assert!(s.user.username.starts_with("wendy"));
+    assert_eq!(s.user.username.len(), 9, "wendy(5)+suffix(4)");
 
     // 交叉用途：signup link token 不能当 password_reset 用
     assert!(matches!(
@@ -3256,3 +3498,265 @@ async fn entry_email_global_switches_still_cap_platforms() {
     assert!(html.contains("letter-spacing:8px"), "code on");
     assert!(!html.contains("rovortex://entry"), "global off caps dp");
 }
+
+// ---- 自动生成用户名（issue #6：base≤6 + 固定 4 位 base36 后缀）----
+
+/// 长前缀截 6 位 + 4 位后缀，总长 10；后缀字符集正确。
+#[tokio::test]
+async fn generated_username_truncates_base_and_has_fixed_suffix() {
+    let svc = service();
+    let s = svc
+        .register(
+            None,
+            "christopher.torvalds@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u = &s.user.username;
+    assert_eq!(u.len(), 10, "base(6)+suffix(4), got {u}");
+    assert!(u.starts_with("christ"));
+    let (base, suffix) = u.split_at(6);
+    assert_eq!(base, "christ");
+    assert!(
+        suffix
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
+        "suffix must be base36, got {suffix}"
+    );
+}
+
+/// 多字节字符过滤后长度按 ASCII 计，截断不破 UTF-8；纯符号前缀 → `user` 兜底。
+#[tokio::test]
+async fn generated_username_handles_multibyte_and_empty_base() {
+    let svc = service();
+    let s1 = svc
+        .register(
+            None,
+            "山田太郎@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u1 = &s1.user.username;
+    assert!(
+        u1.starts_with("user"),
+        "no ascii chars → user fallback: {u1}"
+    );
+    assert_eq!(u1.len(), 8, "user(4)+suffix(4)");
+    assert!(u1.is_ascii(), "must be pure ascii");
+
+    // 纯符号前缀同兜底（... 在 validate_email 的 local 部分合法）
+    let s2 = svc
+        .register(
+            None,
+            "...@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    assert!(s2.user.username.starts_with("user"));
+    assert_ne!(&s2.user.username, u1, "same base, distinct suffixes");
+}
+
+/// 数字开头前缀补 `u` 前缀（validate_username 要求字母开头）。
+#[tokio::test]
+async fn generated_username_prepends_letter_for_digit_leading_base() {
+    let svc = service();
+    let s = svc
+        .register(
+            None,
+            "619hunter@example.com",
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let u = &s.user.username;
+    // base = "u" + "619hun"(截6) = u619hu
+    assert!(
+        u.starts_with("u619hu"),
+        "digit-leading base gets u prefix: {u}"
+    );
+    assert_eq!(u.len(), 10);
+    assert!(u.chars().next().is_some_and(|c| c.is_ascii_alphabetic()));
+}
+
+/// 冲突重试：同 base（dup1~3 前缀均为 dup…不可控）→ 用固定 base 最简方式：
+/// 三个邮箱前缀都被截到同一 base 不可行，改用不同邮箱 + 手工验证重试路径：
+/// mock 层面 TestRepository 的唯一索引即约束裁判，同 base 注册各自拿不同后缀。
+#[tokio::test]
+async fn generated_username_collisions_retry_via_unique_constraint() {
+    let svc = service();
+    let mut seen = Vec::new();
+    for email in ["dup@example.com", "dup@other.com", "dup@third.com"] {
+        let s = svc
+            .register(
+                None,
+                email,
+                "Str0ng-pass!",
+                "127.0.0.1",
+                &SessionContext::default(),
+            )
+            .await
+            .unwrap();
+        assert!(s.user.username.starts_with("dup"));
+        assert_eq!(s.user.username.len(), 7, "dup(3)+suffix(4)");
+        assert!(
+            !seen.contains(&s.user.username),
+            "suffix must differ on collision: {:?}",
+            seen
+        );
+        seen.push(s.user.username);
+    }
+}
+
+/// base(6)+suffix(4) 是唯一性重试下的上界：极端长前缀也一样收敛到 ≤10。
+#[test]
+fn username_base_rules() {
+    use crate::service::UserService;
+    assert_eq!(
+        UserService::username_base_from("abc123@example.com"),
+        "abc123"
+    );
+    assert_eq!(
+        UserService::username_base_from("a_b-c d@example.com"),
+        "abcd"
+    );
+    assert_eq!(
+        UserService::username_base_from("9lives@example.com"),
+        "u9live"
+    );
+    assert_eq!(UserService::username_base_from("@example.com"), "user");
+    assert_eq!(
+        UserService::username_base_from("abcdefghijklmnop@x.com"),
+        "abcdef"
+    );
+    // 下划线被过滤（无分隔符方案）
+    assert_eq!(
+        UserService::username_base_from("user_name@example.com"),
+        "userna"
+    );
+}
+
+// ---- issue #15：鉴权状态检查（ensure_active / ensure_active_admin）----
+
+/// (service, repo句柄)：状态测试需要直接改库（封禁/提升 admin），与 service 共享同一份内存数据。
+fn service_with_repo() -> (UserService, Arc<TestRepository>) {
+    let repo = Arc::new(TestRepository::new());
+    let refresh_repo = TestRefreshRepository::new().with_users(repo.clone());
+    let svc = UserService::with_config(
+        repo.clone() as Arc<dyn UserRepository>,
+        Arc::new(refresh_repo) as Arc<dyn RefreshTokenRepository>,
+        Arc::new(TestVerificationRepository::new()),
+        Arc::new(TestMailSender::default()) as Arc<dyn MailSender>,
+        Arc::new(NoopLoginGuard),
+        Arc::new(TestAuditRepository::default()),
+        Arc::new(TestIdentityRepository::new()),
+        "http://localhost:8080".to_string(),
+        crate::service::UserServiceConfig::default(),
+    );
+    (svc, repo)
+}
+
+/// 注册一个用户并返回（service, repo, session）的快捷入口。
+async fn signup_with_repo(
+    email: &str,
+    username: &str,
+) -> (UserService, Arc<TestRepository>, crate::service::Session) {
+    let (svc, repo) = service_with_repo();
+    let session = svc
+        .register(
+            Some(username),
+            email,
+            "Str0ng-pass!",
+            "127.0.0.1",
+            &SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    (svc, repo, session)
+}
+
+#[tokio::test]
+async fn ensure_active_allows_active_user() {
+    let (svc, _repo, s) = signup_with_repo("ena1@example.com", "ena1").await;
+    let got = svc.ensure_active(s.user.id).await.unwrap();
+    assert_eq!(got.id, s.user.id);
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_banned_and_allows_after_unban() {
+    let (svc, repo, s) = signup_with_repo("ena2@example.com", "ena2").await;
+
+    repo.set_status(s.user.id, crate::service::BANNED_STATUS)
+        .await
+        .unwrap();
+    assert!(matches!(
+        svc.ensure_active(s.user.id).await,
+        Err(UserError::AccountBanned)
+    ));
+
+    // 解封恢复（封禁也吊销了 refresh token，但 access 状态检查独立于此）。
+    repo.set_status(s.user.id, 0).await.unwrap(); // 0 = ACTIVE_STATUS
+    svc.ensure_active(s.user.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_deleted_user() {
+    let (svc, repo, s) = signup_with_repo("ena3@example.com", "ena3").await;
+
+    repo.set_status(s.user.id, crate::service::DELETED_STATUS)
+        .await
+        .unwrap();
+    assert!(matches!(
+        svc.ensure_active(s.user.id).await,
+        Err(UserError::AccountDeleted)
+    ));
+}
+
+#[tokio::test]
+async fn ensure_active_rejects_missing_user() {
+    let svc = service();
+    assert!(matches!(
+        svc.ensure_active(Uuid::now_v7()).await,
+        Err(UserError::UserNotFound)
+    ));
+}
+
+#[tokio::test]
+async fn ensure_active_admin_allows_admin_and_rejects_non_admin() {
+    let (svc, repo, s) = signup_with_repo("ena4@example.com", "ena4").await;
+
+    // 非 admin：Forbidden（而非 UserNotFound/Banned）。
+    assert!(matches!(
+        svc.ensure_active_admin(s.user.id).await,
+        Err(UserError::Forbidden)
+    ));
+
+    repo.promote_admin(s.user.id).await.unwrap();
+    svc.ensure_active_admin(s.user.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn ensure_active_admin_rejects_banned_admin() {
+    let (svc, repo, s) = signup_with_repo("ena5@example.com", "ena5").await;
+    repo.promote_admin(s.user.id).await.unwrap();
+    repo.set_status(s.user.id, crate::service::BANNED_STATUS)
+        .await
+        .unwrap();
+
+    // 封禁优先于 admin 判断：被封禁的管理员不能进 admin 端点。
+    assert!(matches!(
+        svc.ensure_active_admin(s.user.id).await,
+        Err(UserError::AccountBanned)
+    ));
+}
+

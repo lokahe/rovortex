@@ -7,7 +7,7 @@
 //! debug 构建走 live reload 特性直接读盘（npm run build 后刷新即生效）；
 //! release 构建编译期嵌入，改 UI 必须重编。
 
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 #[cfg(feature = "admin-web")]
@@ -17,9 +17,7 @@ struct AdminDist;
 
 /// GET /admin/{*path} —— SPA 静态文件 + fallback。
 /// /admin/ 的空 path 场景由 admin_root_index 直接给 index.html。
-pub async fn admin_spa(
-    axum::extract::Path(path): axum::extract::Path<String>,
-) -> Response {
+pub async fn admin_spa(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
     serve_file(&path)
 }
 
@@ -32,7 +30,11 @@ fn serve_file(path: &str) -> Response {
     #[cfg(not(feature = "admin-web"))]
     {
         let _ = path;
-        return (StatusCode::NOT_IMPLEMENTED, "admin web not built into this binary").into_response();
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "admin web not built into this binary",
+        )
+            .into_response();
     }
 
     #[cfg(feature = "admin-web")]

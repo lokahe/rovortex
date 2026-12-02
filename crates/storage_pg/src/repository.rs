@@ -56,6 +56,8 @@ mod row {
     }
 }
 
+pub(crate) use row::UserRow;
+
 pub struct PgUserRepository {
     pool: PgPool,
 }
@@ -66,7 +68,7 @@ impl PgUserRepository {
     }
 }
 
-fn into_user(r: row::UserRow) -> User {
+pub(crate) fn into_user(r: row::UserRow) -> User {
     User {
         id: r.id,
         username: r.username,

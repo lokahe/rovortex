@@ -28,7 +28,7 @@ pub mod settings;
 pub use admin::{AdminService, AdminStats, UserDetail, UserPage};
 pub use audit::{AuditAction, AuditEntry, AuditRepository, NewAuditLog};
 pub use auth::TokenSigner;
-pub use db_browse::{BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, TableSummary};
+pub use db_browse::{BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, RowWrite, TableSummary};
 pub use domain::{NewUser, User, UserError};
 pub use email_verification::{
     EmailVerificationRepository, NewEmailVerification, VerificationPurpose,
@@ -38,7 +38,7 @@ pub use oauth_identity::{
     ExternalIdentity, ExternalProfile, NewExternalIdentity, OauthIdentityRepository,
 };
 pub use rate_limit::{LoginGuard, guard_key};
-pub use refresh_token::{NewRefreshToken, RefreshTokenRepository, SessionView};
+pub use refresh_token::{ConsumedSession, NewRefreshToken, RefreshTokenRepository, SessionView};
 pub use repository::UserRepository;
 pub use service::{EmailChannels, ProfilePatch, SessionContext, UserService, UserServiceConfig};
 pub use settings::{AppSettings, SettingsError, SettingsStore};
