@@ -234,9 +234,30 @@ export const adminApi = {
 
   metricsHistory: (minutes: number) =>
     api
-      .get<{ points: { ts: number; total: number; errors: number; avg_ms: number }[] }>(
-        '/api/admin/metrics/history',
-        { params: { minutes } },
-      )
+      .get<{
+        points: {
+          ts: number
+          total: number
+          errors: number
+          avg_ms: number
+          p50_ms: number
+          p95_ms: number
+          p99_ms: number
+          client_errors: number
+          server_errors: number
+        }[]
+      }>('/api/admin/metrics/history', { params: { minutes } }).then((r) => r.data),
+
+  jobStatuses: () =>
+    api
+      .get<
+        {
+          name: string
+          doc: string
+          interval_secs: number
+          enabled: boolean
+          last_run: { at: string; elapsed_ms: number; ok?: string; err?: string } | null
+        }[]
+      >('/api/admin/jobs')
       .then((r) => r.data),
 }

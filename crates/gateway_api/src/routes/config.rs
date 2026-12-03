@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::routes::auth::AdminUser;
 use crate::state::AppState;
-use rovortex_users::audit::{AuditAction, NewAuditLog};
+use rovortex_common::{AuditAction, NewAuditLog};
 
 /// 宿主机 .env 在容器内的挂载路径。
 const ENV_FILE: &str = "/app/config/.env";

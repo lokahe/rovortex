@@ -16,9 +16,9 @@
 **依赖规则（编译器强制）**：
 
 ```
-gateway_api ──▶ users（业务层） ──▶ 无框架/存储依赖（tokio 仅 sync/time 特性）
-    │  │  │              ▲
-    │  │  └─ storage_pg / infra_mail（实现 users 定义的 trait，注入回业务层）
+gateway_api ──▶ users / monitor（业务域） ──▶ common（横切契约，无框架依赖）
+    │  │  │              ▲                        ▲
+    │  │  └─ storage_pg / infra_mail（实现 common+users 定义的 trait，注入回业务层）
     │  └─ web/admin（admin SPA 构建产物经 rust-embed 嵌入）
     └─ 单一部署单元：一个二进制 = API + admin 面板
 ```
@@ -127,31 +127,42 @@ loopback:8080）；admin 面板同二进制（`/admin`，rust-embed 嵌入），
 
 ## 7. 架构分层决策与模块边界
 
-### 7.1 当前分层（已落地）
+### 7.1 当前分层（已落地，2026-11-30 三层拆分）
 
 ```
 gateway_api (表达层: axum 路由/守卫/SSE/嵌入式 admin SPA)
     │
     ▼
-users (业务层: 领域规则 + 用例 + 契约定义)
-    ▲  (trait 注入)
+users (用户业务域)      monitor (客户端可观测性域: 崩溃遗言, 未来日志/请求监控)
+    │                      │
+    └──────┬───────────────┘
+           ▼
+common (横切契约: audit / settings / mail / login_guard)
+           ▲ (trait 注入)
 storage_pg / infra_mail (持久化 / 邮件实现)
 ```
 
 ### 7.2 依赖规则（编译器强制）
 
-- `gateway_api` 可依赖 `users`、`storage_pg`、`infra_mail`；
-- `users` 禁止依赖 `gateway_api`、`axum`、`sqlx`、HTTP 客户端；
-- 基础设施层只实现 `users` 定义的 trait，不反向依赖业务层；
-- `storage_pg` 是唯一持久化实现（in-memory 仅存于测试）；换实现 = 换 crate。
+- `gateway_api` 可依赖 `users`、`monitor`、`storage_pg`、`infra_mail`、`common`；
+- 业务域（users / monitor）→ common；禁止依赖 gateway_api、axum、sqlx、HTTP 客户端；
+- `common` 不依赖任何业务域；基础设施层只实现 common/users 定义的 trait；
+- `storage_pg` 是唯一持久化实现（in-memory 仅存于测试）；换实现 = 换 crate；
+- 新业务模块接入标准路径：新 crate 依赖 common（拿审计/设置契约）→
+  gateway 加路由组 + admin 路由组按需加管理端点 → 组合根注入。
 
 ### 7.3 基础公共模块（`common`）决策
 
-结论：**暂不拆**（维持原判）。
+结论：**已拆**（2026-11-30，原「暂不拆」判定的触发条件已成立——
+crash_report 成为第二个业务域，db_browse/audit 等横切契约被 admin 复用，
+且新模块不能为拿契约而依赖 users）。
 
-当前 4 个 crate 的错误/配置/日志定义尚未出现跨域重复；触发条件不变：
-1. 业务模块 ≥2 个（users 之外新增域）；
-2. 多个模块开始重复定义错误、配置、追踪、日志。
+common 现含：审计（`AuditRepository` + 独立 `AuditError`）、运行期设置
+（`AppSettings`/`SettingsStore`）、邮件（`MailSender`）、登录限流
+（`LoginGuard` + `LoginGuardError`）。拆分时归正的错误寄居：审计/限流
+原借用 `UserError`，现各自有领域错误，业务层经 `From` 转换保持网关错误面不变。
+
+db_browse 留在 users（表白名单与 users 表耦合）；新表出现时再评估上移。
 
 ## 8. 历史决策记录（规划快照，已被现状超越）
 
@@ -168,4 +179,5 @@ storage_pg / infra_mail (持久化 / 邮件实现)
 | ~~未决策：观测后端 OTLP → Prometheus/Grafana 或 Jaeger~~ | 进程内 /metrics（折线图数据）+ ring buffer 日志页，未接外部后端；多实例前必须重决策（见 §6） |
 
 历史决策中仍然有效的条目：数据库 PostgreSQL 16+ / 访问层 sqlx / 迁移
-sqlx migrate / 本地开发 docker-compose PG 容器 / `common` 暂不拆。
+sqlx migrate / 本地开发 docker-compose PG 容器。
+~~`common` 暂不拆~~ → 已拆（见 §7.3）。

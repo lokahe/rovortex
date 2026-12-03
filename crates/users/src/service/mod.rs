@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::audit::{AuditAction, AuditRepository, NewAuditLog};
+use rovortex_common::audit::{AuditAction, AuditRepository, NewAuditLog};
 use crate::domain::{User, UserError};
 use crate::email_verification::EmailVerificationRepository;
-use crate::mail::MailSender;
+use rovortex_common::mail::MailSender;
 use crate::oauth_identity::OauthIdentityRepository;
-use crate::rate_limit::LoginGuard;
+use rovortex_common::login_guard::LoginGuard;
 use crate::refresh_token::{NewRefreshToken, RefreshTokenRepository, SessionView};
 use crate::repository::UserRepository;
 

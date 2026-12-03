@@ -6,7 +6,7 @@ use super::{
     Session, SessionContext, UserService,
     token_utils::{generate_refresh_token, hash_refresh_token},
 };
-use crate::audit::AuditAction;
+use rovortex_common::audit::AuditAction;
 use crate::domain::{NewUser, UserError, validate_email, validate_username};
 use crate::email_verification::{NewEmailVerification, VerificationPurpose};
 use crate::password::hash_password;

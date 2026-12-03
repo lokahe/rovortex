@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Layout, Menu, Switch } from 'antd'
 import {
   DashboardOutlined,
@@ -28,6 +29,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const nav = useNavigate()
   const loc = useLocation()
   const { mode, toggle } = useTheme()
+  const [collapsed, setCollapsed] = useState(false)
   const selected =
     loc.pathname.startsWith('/users') ? ['users']
     : loc.pathname.startsWith('/db') ? ['db']
@@ -39,7 +41,14 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <Layout style={{ height: '100vh', overflow: 'hidden' }}>
-      <Layout.Sider theme="dark" width={200} collapsible defaultCollapsed={false}>
+      <Layout.Sider
+        theme="dark"
+        width={200}
+        collapsedWidth={48}
+        collapsible
+        collapsed={collapsed}
+        onCollapse={setCollapsed}
+      >
         <div
           style={{
             color: '#fff',
@@ -47,6 +56,8 @@ function Shell({ children }: { children: React.ReactNode }) {
             fontWeight: 600,
             fontSize: 16,
             whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            display: collapsed ? 'none' : 'block',
           }}
         >
           Rovortex Admin
@@ -69,7 +80,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           theme="dark"
           mode="inline"
           selectable={false}
-          style={{ position: 'absolute', bottom: 48, width: '100%' }}
+          style={{ position: 'absolute', bottom: 96, width: '100%' }}
           items={[{ key: 'logout', icon: <LogoutOutlined />, label: '退出登录' }]}
           onClick={() => {
             tokens.clear()
@@ -79,16 +90,22 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div
           style={{
             position: 'absolute',
-            bottom: 0,
+            bottom: 48,
             width: '100%',
             padding: '12px 16px',
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
+            justifyContent: 'center',
           }}
         >
-          <span style={{ color: 'rgba(255,255,255,0.65)', fontSize: 12 }}>暗色</span>
-          <Switch size="small" checked={mode === 'dark'} onChange={toggle} />
+          {collapsed ? (
+            <Switch size="small" checked={mode === 'dark'} onChange={toggle} />
+          ) : (
+            <>
+              <span style={{ color: 'rgba(255,255,255,0.65)', fontSize: 12 }}>暗色</span>
+              <Switch size="small" checked={mode === 'dark'} onChange={toggle} />
+            </>
+          )}
         </div>
       </Layout.Sider>
       <Layout.Content style={{ padding: 24, overflowY: 'auto' }}>{children}</Layout.Content>

@@ -99,7 +99,7 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
     let ip = client_ip(&headers, addr);
-    let key = rovortex_users::guard_key(&ip, &req.login);
+    let key = rovortex_common::guard_key(&ip, &req.login);
     let ctx = session_context(&headers, addr);
     let session = state
         .users

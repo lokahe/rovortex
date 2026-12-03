@@ -220,9 +220,10 @@ mod tests {
     //! 守卫内核的 JWT 场景单测（issue #15 验收）：真 TokenSigner 签发的
     //! 有效 access token + stub 用户仓储，走完整 guard 链。
     use super::*;
+    use rovortex_common::{AuditError, AuditRepository, LoginGuard, LoginGuardError, MailError, MailSender, NewAuditLog};
     use rovortex_users::{
-        AuditRepository, EmailVerificationRepository, ExternalIdentity, LoginGuard, MailSender,
-        NewAuditLog, NewEmailVerification, NewExternalIdentity, NewRefreshToken, OauthIdentityRepository,
+        EmailVerificationRepository, ExternalIdentity,
+        NewEmailVerification, NewExternalIdentity, NewRefreshToken, OauthIdentityRepository,
         ProfilePatch, RefreshTokenRepository, SessionView, VerificationPurpose,
     };
     use rovortex_users::{NewUser as DomainNewUser, User as DomainUser};
@@ -353,18 +354,18 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl MailSender for StubOther {
-        async fn send(&self, _: &str, _: &str, _: &str) -> Result<(), rovortex_users::MailError> { unimplemented!() }
+        async fn send(&self, _: &str, _: &str, _: &str) -> Result<(), MailError> { unimplemented!() }
     }
     #[async_trait::async_trait]
     impl LoginGuard for StubOther {
-        async fn check(&self, _: &str) -> Result<(), UserError> { unimplemented!() }
+        async fn check(&self, _: &str) -> Result<(), LoginGuardError> { unimplemented!() }
         async fn record_failure(&self, _: &str) {}
         async fn record_success(&self, _: &str) {}
     }
     #[async_trait::async_trait]
     impl AuditRepository for StubOther {
-        async fn append(&self, _: NewAuditLog) -> Result<(), UserError> { unimplemented!() }
-        async fn list_for_user(&self, _: Uuid, _: i64) -> Result<Vec<rovortex_users::AuditEntry>, UserError> { unimplemented!() }
+        async fn append(&self, _: NewAuditLog) -> Result<(), AuditError> { unimplemented!() }
+        async fn list_for_user(&self, _: Uuid, _: i64) -> Result<Vec<rovortex_common::AuditEntry>, AuditError> { unimplemented!() }
     }
     #[async_trait::async_trait]
     impl OauthIdentityRepository for StubOther {

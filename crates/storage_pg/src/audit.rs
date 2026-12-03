@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use rovortex_users::audit::{AuditEntry, AuditRepository, NewAuditLog};
+use rovortex_common::{AuditEntry, AuditError, AuditRepository, NewAuditLog};
 
 pub struct PgAuditRepository {
     pool: PgPool,
@@ -18,7 +18,7 @@ impl PgAuditRepository {
 
 #[async_trait]
 impl AuditRepository for PgAuditRepository {
-    async fn append(&self, entry: NewAuditLog) -> Result<(), rovortex_users::UserError> {
+    async fn append(&self, entry: NewAuditLog) -> Result<(), AuditError> {
         sqlx::query!(
             r#"INSERT INTO audit_logs (id, user_id, action, detail, client_ip)
                VALUES ($1, $2, $3, $4, $5)"#,
@@ -30,7 +30,7 @@ impl AuditRepository for PgAuditRepository {
         )
         .execute(&self.pool)
         .await
-        .map_err(|e| rovortex_users::UserError::Hashing(e.to_string()))?;
+        .map_err(|e| AuditError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -38,7 +38,7 @@ impl AuditRepository for PgAuditRepository {
         &self,
         user_id: Uuid,
         limit: i64,
-    ) -> Result<Vec<AuditEntry>, rovortex_users::UserError> {
+    ) -> Result<Vec<AuditEntry>, AuditError> {
         let rows = sqlx::query!(
             r#"SELECT action, detail, client_ip, created_at
                FROM audit_logs WHERE user_id = $1
@@ -48,7 +48,7 @@ impl AuditRepository for PgAuditRepository {
         )
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| rovortex_users::UserError::Hashing(e.to_string()))?;
+        .map_err(|e| AuditError::Storage(e.to_string()))?;
         Ok(rows
             .into_iter()
             .map(|r| AuditEntry {

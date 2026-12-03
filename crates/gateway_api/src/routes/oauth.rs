@@ -414,9 +414,134 @@ pub struct GoogleCallbackQuery {
     pub error: Option<String>,
 }
 
+// ---- Google id_token 登录（移动端 Credential Manager 流程）----
+
+/// POST /api/auth/oauth/google/id-token —— App 拿 Credential Manager 的
+/// id_token 直接换会话；与授权码 callback 复用同一套 login_with_identity。
 #[derive(Deserialize)]
-struct GoogleTokenResponse {
-    access_token: String,
+pub struct GoogleIdTokenRequest {
+    pub id_token: String,
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code)] // aud 由 Validation::set_audience 消费，字段只为完整反序列化
+struct GoogleIdClaims {
+    iss: String,
+    /// aud 恒为 Web Client ID（Credential Manager serverClientId 必须一致）。
+    aud: String,
+    sub: String,
+    email: Option<String>,
+    email_verified: Option<bool>,
+    name: Option<String>,
+    picture: Option<String>,
+}
+
+/// Google JWKS 缓存：keys 极少轮换，进程内缓存一小时足够。
+async fn google_jwks() -> Result<jsonwebtoken::jwk::JwkSet, ApiError> {
+    static CACHE: tokio::sync::RwLock<Option<(std::time::Instant, jsonwebtoken::jwk::JwkSet)>> =
+        tokio::sync::RwLock::const_new(None);
+    let read = CACHE.read().await;
+    if let Some((at, keys)) = read.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(3600) {
+            return Ok(keys.clone());
+        }
+    }
+    drop(read);
+    let client = reqwest_client();
+    let resp = client
+        .get("https://www.googleapis.com/oauth2/v3/certs")
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("google jwks request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ApiError::internal("google jwks unavailable".into()));
+    }
+    let keys: jsonwebtoken::jwk::JwkSet = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("google jwks parse failed: {e}")))?;
+    *CACHE.write().await = Some((std::time::Instant::now(), keys.clone()));
+    Ok(keys)
+}
+
+/// POST /api/auth/oauth/google/id-token —— 200 OK（AuthResponse）。
+pub async fn google_id_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(req): Json<GoogleIdTokenRequest>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let config = state.oauth_google.as_ref().ok_or(ApiError::not_found())?;
+
+    // 验签：kid → JWKS 公钥；aud = 本服务 Web Client ID；iss = accounts.google.com。
+    let header = jsonwebtoken::decode_header(&req.id_token)
+        .map_err(|_| ApiError::bad_request("invalid id token".into()))?;
+    let kid = header.kid.ok_or_else(|| ApiError::bad_request("invalid id token".into()))?;
+    let jwks = google_jwks().await?;
+    let jwk = jwks
+        .find(&kid)
+        .ok_or_else(|| ApiError::bad_request("invalid id token".into()))?;
+    // jsonwebtoken 9 没有 Jwk::to_decoding_key；Google JWKS 全是 RSA，
+    // 从 n/e 组件直接构造验签密钥。
+    let jsonwebtoken::jwk::AlgorithmParameters::RSA(rsa) = &jwk.algorithm else {
+        return Err(ApiError::bad_request("invalid id token".into()));
+    };
+    let key = jsonwebtoken::DecodingKey::from_rsa_components(&rsa.n, &rsa.e)
+        .map_err(|_| ApiError::bad_request("invalid id token".into()))?;
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
+    validation.set_audience(&[&config.client_id]);
+    validation.validate_exp = true;
+    validation.leeway = 30;
+    let claims = jsonwebtoken::decode::<GoogleIdClaims>(&req.id_token, &key, &validation)
+        .map_err(|_| ApiError::bad_request("invalid id token".into()))?
+        .claims;
+    // iss 两种合法值：accounts.google.com / https://accounts.google.com
+    let iss_ok = claims.iss == "accounts.google.com"
+        || claims.iss == "https://accounts.google.com";
+    if !iss_ok {
+        return Err(ApiError::bad_request("invalid id token".into()));
+    }
+
+    let email = claims.email.ok_or_else(|| ApiError::bad_request("google email not reported".into()))?;
+    // 设计约束：所有 provider 必须报告 verified email 才允许绑定（AUTH_V2.md §3）。
+    // Google id_token 的 email_verified 由 Google 保证，与 userinfo 端点同源。
+    if claims.email_verified != Some(true) {
+        return Err(ApiError::bad_request("google email not verified".into()));
+    }
+
+    let raw = serde_json::json!({
+        "sub": claims.sub,
+        "name": claims.name,
+        "picture": claims.picture,
+        "email": email,
+    });
+    let profile = ExternalProfile {
+        display_name: Some(claims.name.clone().unwrap_or_else(|| email.clone())),
+        avatar_url: claims.picture.clone(),
+        bio: None,
+        website_url: None,
+        raw: Some(raw),
+    };
+
+    let session = state
+        .users
+        .login_with_identity(
+            "google",
+            &claims.sub,
+            Some(&email),
+            Some(&profile),
+            "oauth",
+            &crate::routes::users::session_context(&headers, addr),
+        )
+        .await?;
+
+    let auth = auth_response(
+        &state.tokens,
+        session.user,
+        session.refresh_token,
+        session.refresh_expires_at,
+    )?;
+    Ok(Json(auth))
 }
 
 #[derive(Deserialize)]
@@ -434,6 +559,11 @@ fn google_callback_url() -> String {
     let base = std::env::var("ROVORTEX_VERIFY_URL_BASE")
         .unwrap_or_else(|_| "http://localhost:8080".into());
     format!("{base}/api/auth/oauth/google/callback")
+}
+
+#[derive(Deserialize)]
+struct GoogleTokenResponse {
+    access_token: String,
 }
 
 async fn exchange_google_code(config: &GoogleOAuthConfig, code: &str) -> Result<String, ApiError> {
@@ -480,6 +610,7 @@ async fn fetch_google_user(access_token: &str) -> Result<GoogleUser, ApiError> {
 
 use crate::error::ApiError;
 use crate::routes::session::auth_response;
+use crate::routes::users::AuthResponse;
 
 // ---- Microsoft OAuth（OIDC，Azure AD v2.0 端点）----
 

@@ -6,7 +6,7 @@ use super::{
     BANNED_STATUS, DELETED_STATUS, Session, SessionContext, UserService,
     token_utils::hash_refresh_token,
 };
-use crate::audit::AuditAction;
+use rovortex_common::audit::AuditAction;
 use crate::domain::UserError;
 use crate::password::{hash_password, verify_password};
 

@@ -8,37 +8,31 @@
 //! - [`repository`]：仓储抽象（持久化无关的契约）
 //! - [`service`]：用例编排（注册 / 登录）
 //!
-//! 依赖方向：`gateway_api → users`，本 crate 永远不反向依赖表现层。
+//! 横切契约（审计 / 设置 / 邮件 / 限流）已上移至 `rovortex-common`，
+//! 本 crate 通过它使用；依赖方向：`gateway_api → users → common`，
+//! 本 crate 永远不反向依赖表现层。
 
 pub mod admin;
-pub mod audit;
 pub mod auth;
 pub mod db_browse;
 pub mod domain;
 pub mod email_verification;
-pub mod mail;
 pub mod oauth_identity;
 pub mod password;
-pub mod rate_limit;
 pub mod refresh_token;
 pub mod repository;
 pub mod service;
-pub mod settings;
 
 pub use admin::{AdminService, AdminStats, UserDetail, UserPage};
-pub use audit::{AuditAction, AuditEntry, AuditRepository, NewAuditLog};
 pub use auth::TokenSigner;
 pub use db_browse::{BrowseParams, ColumnInfo, DbBrowseError, DbBrowser, RowWrite, TableSummary};
 pub use domain::{NewUser, User, UserError};
 pub use email_verification::{
     EmailVerificationRepository, NewEmailVerification, VerificationPurpose,
 };
-pub use mail::{MailError, MailSender};
 pub use oauth_identity::{
     ExternalIdentity, ExternalProfile, NewExternalIdentity, OauthIdentityRepository,
 };
-pub use rate_limit::{LoginGuard, guard_key};
 pub use refresh_token::{ConsumedSession, NewRefreshToken, RefreshTokenRepository, SessionView};
 pub use repository::UserRepository;
 pub use service::{EmailChannels, ProfilePatch, SessionContext, UserService, UserServiceConfig};
-pub use settings::{AppSettings, SettingsError, SettingsStore};

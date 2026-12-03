@@ -13,7 +13,7 @@ use crate::error::ApiError;
 use crate::jobs::{JobCtx, JobHandle, LastRun};
 use crate::routes::auth::AdminUser;
 use crate::state::AppState;
-use rovortex_users::audit::{AuditAction, NewAuditLog};
+use rovortex_common::{AuditAction, NewAuditLog};
 
 /// 可调业务参数的展示视图。
 #[derive(Debug, serde::Serialize)]

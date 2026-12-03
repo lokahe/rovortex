@@ -154,7 +154,7 @@ export default function DbPage() {
   }
 
   const onTableChange = (
-    _pagination: TablePaginationConfig,
+    pagination: TablePaginationConfig,
     _filters: Record<string, FilterValue | null>,
     sorter: SorterResult<Record<string, unknown>> | SorterResult<Record<string, unknown>>[],
   ) => {
@@ -164,7 +164,10 @@ export default function DbPage() {
     } else {
       setSort(null)
     }
-    setPage(1)
+    // antd 对分页/排序/筛选统一走这里：带上 pagination 当前值，
+    // 翻页时同步页码；排序/筛选变化时 pagination.current 会被 antd 重置回 1。
+    setPage(pagination.current ?? 1)
+    setPerPage(pagination.pageSize ?? perPage)
   }
 
   const columns: ColumnsType<Record<string, unknown>> =

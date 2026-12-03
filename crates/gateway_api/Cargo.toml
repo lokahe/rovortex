@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 rovortex-users.workspace = true
+rovortex-common.workspace = true
+rovortex-monitor.workspace = true
 storage_pg = { path = "../storage_pg" }
 infra_mail = { path = "../infra_mail" }
 
@@ -22,6 +24,7 @@ chrono.workspace = true
 async-trait.workspace = true
 reqwest.workspace = true
 base64.workspace = true
+jsonwebtoken.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
 # admin SPA 嵌入（web/admin 构建产物）；interpolate 让 folder 支持 $ENV_VAR
 rust-embed = { version = "8", optional = true, features = ["interpolate-folder-path"] }
