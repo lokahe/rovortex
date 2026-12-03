@@ -59,6 +59,15 @@ function LineChart({ points, errors }: { points: Point[]; errors: boolean }) {
   const gridYs = [0, 0.5, 1].map((f) => P.t + ih - f * ih)
   const gridVals = [0, max / 2, max]
 
+  // 横轴刻度：均分取样（≤8 个），首尾对齐边缘避免文字溢出。
+  const tickCount = Math.min(series.length, 8)
+  const tickIdxs =
+    series.length <= 1
+      ? [0]
+      : Array.from({ length: tickCount }, (_, i) =>
+          Math.round((i * (series.length - 1)) / (tickCount - 1)),
+        )
+
   return (
     <div style={{ position: 'relative' }}>
       <svg
@@ -93,16 +102,19 @@ function LineChart({ points, errors }: { points: Point[]; errors: boolean }) {
             <circle cx={x(hover)} cy={y(series[hover].v)} r={3} fill={stroke} />
           </g>
         )}
-        {series.length > 0 && (
-          <>
-            <text x={P.l} y={H - 4} fontSize={10} fill="rgba(128,128,128,0.8)">
-              {fmtTime(series[0].ts)}
+        {series.length > 0 &&
+          tickIdxs.map((i) => (
+            <text
+              key={i}
+              x={x(i)}
+              y={H - 4}
+              fontSize={10}
+              textAnchor={i === 0 ? 'start' : i === series.length - 1 ? 'end' : 'middle'}
+              fill="rgba(128,128,128,0.8)"
+            >
+              {fmtTime(series[i].ts)}
             </text>
-            <text x={W - P.r} y={H - 4} textAnchor="end" fontSize={10} fill="rgba(128,128,128,0.8)">
-              {fmtTime(series[series.length - 1].ts)}
-            </text>
-          </>
-        )}
+          ))}
       </svg>
       {hover !== null && series[hover] && (
         <div
