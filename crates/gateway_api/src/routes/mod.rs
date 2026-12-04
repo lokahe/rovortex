@@ -7,6 +7,7 @@ pub mod admin_web;
 pub mod auth;
 pub mod config;
 pub mod crash;
+pub mod crash_admin;
 pub mod db;
 pub mod email_entry;
 pub mod health;
@@ -62,6 +63,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/stats", get(admin::stats))
         .route("/api/admin/logs", get(admin_logs::list_logs))
         .route("/api/admin/logs/stream", get(admin_logs::stream_logs))
+        .route("/api/admin/crash-reports", get(crash_admin::list_crash_reports))
+        .route(
+            "/api/admin/crash-reports/{id}",
+            get(crash_admin::crash_report_detail),
+        )
         .route("/api/admin/metrics/history", get(metrics_admin::history))
         .route("/api/admin/metrics/live", get(metrics_admin::stream_live))
         .route("/api/admin/db/tables", get(db::list_tables))

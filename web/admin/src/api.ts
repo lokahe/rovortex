@@ -260,4 +260,28 @@ export const adminApi = {
         }[]
       >('/api/admin/jobs')
       .then((r) => r.data),
+
+  crashReports: (page: number, perPage: number) =>
+    api
+      .get<{
+        reports: {
+          id: string
+          fingerprint: string
+          app_name: string
+          app_version: string
+          client_ip: string
+          user_id: string | null
+          received_at: string
+          crash_event_count: number
+        }[]
+        total: number
+        page: number
+        per_page: number
+      }>('/api/admin/crash-reports', { params: { page, per_page: perPage } })
+      .then((r) => r.data),
+
+  crashReportDetail: (id: string) =>
+    api
+      .get<Record<string, unknown>>(`/api/admin/crash-reports/${id}`)
+      .then((r) => r.data),
 }
