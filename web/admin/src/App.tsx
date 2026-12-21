@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Layout, Menu, Switch } from 'antd'
 import {
+  BugOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   FileTextOutlined,
@@ -10,6 +11,7 @@ import {
   TeamOutlined,
 } from '@ant-design/icons'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import CrashPage from './pages/CrashPage'
 import DashboardPage from './pages/DashboardPage'
 import DbPage from './pages/DbPage'
 import JobsPage from './pages/JobsPage'
@@ -35,6 +37,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     : loc.pathname.startsWith('/db') ? ['db']
     : loc.pathname.startsWith('/logs') ? ['logs']
     : loc.pathname.startsWith('/jobs') ? ['jobs']
+    : loc.pathname.startsWith('/crash') ? ['crash']
     : loc.pathname.startsWith('/settings') ? ['settings']
     : loc.pathname.startsWith('/login') ? []
     : ['dashboard']
@@ -69,6 +72,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           items={[
             { key: 'dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
             { key: 'users', icon: <TeamOutlined />, label: '用户管理' },
+            { key: 'crash', icon: <BugOutlined />, label: '崩溃报告' },
             { key: 'logs', icon: <FileTextOutlined />, label: '日志' },
             { key: 'jobs', icon: <ScheduleOutlined />, label: '定时任务' },
             { key: 'db', icon: <DatabaseOutlined />, label: '数据库' },
@@ -153,6 +157,16 @@ export default function App() {
           <RequireAuth>
             <Shell>
               <LogsPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/crash"
+        element={
+          <RequireAuth>
+            <Shell>
+              <CrashPage />
             </Shell>
           </RequireAuth>
         }
