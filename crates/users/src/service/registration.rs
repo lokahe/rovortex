@@ -238,7 +238,11 @@ impl UserService {
         {
             parts.push(block);
         }
-        if let Some(block) = email_creds::app_link_block(channels, "signup", "完成注册") {
+        if let Some(block) = email_creds::app_link_block(
+            channels,
+            &format!("{}/link/signup?code={}", self.verify_url_base, code),
+            "完成注册",
+        ) {
             parts.push(block);
         }
         // 全关时兜底：至少给出 PC 链接文本（组合根保证不会发生，防御测试外的意外配置）。

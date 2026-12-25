@@ -141,6 +141,8 @@ pub struct AppState {
     pub crash_reports: Arc<dyn rovortex_monitor::CrashReportRepository>,
     /// 崩溃上报限流（每 IP 防崩溃风暴打爆库）。
     pub crash_limiter: Arc<crate::routes::crash::CrashRateLimiter>,
+    /// App 深链 scheme（EMAIL_APP_LINK_SCHEME，如 "rovortex"）；None/空 = /link 中转页不跳转。
+    pub app_link_scheme: Option<String>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
     pub db_pool: Option<PgPool>,
 }
@@ -177,6 +179,7 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            app_link_scheme: None,
             db_pool: None,
         }
     }
@@ -222,6 +225,7 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            app_link_scheme: None,
             db_pool: None,
         }
     }
@@ -329,6 +333,7 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(PgCrashReportRepository::from_pool(pool.clone())),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            app_link_scheme: config.users.email_channels.app_link_scheme.clone(),
             db_pool: Some(pool.clone()),
         }
     }

@@ -149,8 +149,11 @@ impl UserService {
         if let Some(block) = email_creds::pc_link_block(channels, link, "重置密码") {
             parts.push(block);
         }
-        if let Some(block) = email_creds::app_link_block(channels, "password-reset", "重置密码")
-        {
+        if let Some(block) = email_creds::app_link_block(
+            channels,
+            &format!("{}/link/password-reset?code={}", self.verify_url_base, code),
+            "重置密码",
+        ) {
             parts.push(block);
         }
         if parts.is_empty() {

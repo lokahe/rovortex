@@ -183,7 +183,7 @@ impl UserService {
     }
 
     /// 统一入口邮件模板：中性文案（不说"注册"也不说"登录"），按平台矩阵渲染凭据段。
-    /// app 平台 = 码 + dp（rovortex://entry?code=...）；web/pc = 码（PC 链接待网页端开发时加）。
+    /// app 平台 = 码 + 中转页链接（/link/entry?code=... → App deep link）；web/pc = 码。
     fn entry_email_html(&self, channels: &super::EmailChannels, code: &str) -> String {
         use super::email_creds;
         let mut parts: Vec<String> = Vec::new();
@@ -193,9 +193,11 @@ impl UserService {
 {block}"#
             ));
         }
-        if let Some(block) =
-            email_creds::app_link_block(channels, &format!("entry?code={code}"), "继续")
-        {
+        if let Some(block) = email_creds::app_link_block(
+            channels,
+            &format!("{}/link/entry?code={}", self.verify_url_base, code),
+            "继续",
+        ) {
             parts.push(block);
         }
         if parts.is_empty() {

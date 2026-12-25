@@ -1,6 +1,7 @@
 //! 路由装配：只做协议适配，业务全部委托给 users 模块。
 
 pub mod account;
+pub mod app_link;
 pub mod admin;
 pub mod admin_logs;
 pub mod admin_web;
@@ -100,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics::handler))
         // 崩溃上报（rustkv 遗言接收端，公开匿名可报）
         .route("/api/crash", post(crash::report))
+        .route("/link/{purpose}", get(app_link::relay))
         // admin SPA（rust-embed；未构建 dist 时 503）
         .route("/admin", get(admin_web::admin_root))
         .route("/admin/", get(admin_web::admin_index))
