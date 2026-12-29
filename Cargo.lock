@@ -1568,6 +1568,7 @@ dependencies = [
  "reqwest",
  "rovortex-common",
  "rovortex-monitor",
+ "rovortex-remote-config",
  "rovortex-users",
  "rust-embed",
  "serde",
@@ -1594,6 +1595,19 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "uuid",
+]
+
+[[package]]
+name = "rovortex-remote-config"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2164,6 +2178,7 @@ dependencies = [
  "chrono",
  "rovortex-common",
  "rovortex-monitor",
+ "rovortex-remote-config",
  "rovortex-users",
  "serde_json",
  "sqlx",

@@ -10,7 +10,8 @@ use rovortex_users::{AdminService, DbBrowser, TokenSigner, UserService, UserServ
 use sqlx::PgPool;
 use storage_pg::{
     PgAuditRepository, PgCrashReportRepository, PgDbBrowser, PgEmailVerificationRepository,
-    PgOauthIdentityRepository, PgRefreshTokenRepository, PgSettingsStore, PgUserRepository,
+    PgOauthIdentityRepository, PgRefreshTokenRepository, PgRemoteConfigStore, PgSettingsStore,
+    PgUserRepository,
 };
 
 use crate::rate_limit::InMemoryLoginGuard;
@@ -141,6 +142,10 @@ pub struct AppState {
     pub crash_reports: Arc<dyn rovortex_monitor::CrashReportRepository>,
     /// 崩溃上报限流（每 IP 防崩溃风暴打爆库）。
     pub crash_limiter: Arc<crate::routes::crash::CrashRateLimiter>,
+    /// 远程配置服务（内存快照 + revision 广播；storage_pg 持久化）。
+    pub remote_config: Arc<rovortex_remote_config::RemoteConfigService>,
+    /// 公开 SSE 每 IP 并发上限。
+    pub config_sse_limiter: Arc<crate::routes::public_config::SseConcurrencyLimiter>,
     /// App 深链 scheme（EMAIL_APP_LINK_SCHEME，如 "rovortex"）；None/空 = /link 中转页不跳转。
     pub app_link_scheme: Option<String>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
@@ -179,6 +184,8 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            remote_config: Arc::new(rovortex_remote_config::RemoteConfigService::in_memory_for_test()),
+            config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
             db_pool: None,
         }
@@ -225,6 +232,8 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(NullCrashRepo),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            remote_config: Arc::new(rovortex_remote_config::RemoteConfigService::in_memory_for_test()),
+            config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
             db_pool: None,
         }
@@ -293,6 +302,16 @@ impl AppState {
             audit: audit_repo.clone(),
         }));
 
+        // 远程配置：load_all 回填快照（迁移 0014 建表；SSE 广播只推 revision）。
+        let remote_config = match rovortex_remote_config::RemoteConfigService::load(Arc::new(
+            PgRemoteConfigStore::from_pool(pool.clone()),
+        ))
+        .await
+        {
+            Ok(s) => Arc::new(s),
+            Err(e) => panic!("failed to load remote configs: {e}"),
+        };
+
         Self {
             users: users_service,
             admin: admin_service,
@@ -333,6 +352,8 @@ impl AppState {
             confirm_code_limiter: Arc::new(crate::routes::signup::ConfirmCodeLimiter::new()),
             crash_reports: Arc::new(PgCrashReportRepository::from_pool(pool.clone())),
             crash_limiter: crate::routes::crash::default_crash_limiter(),
+            remote_config,
+            config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: config.users.email_channels.app_link_scheme.clone(),
             db_pool: Some(pool.clone()),
         }
