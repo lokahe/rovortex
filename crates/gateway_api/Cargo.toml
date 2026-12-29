@@ -8,6 +8,7 @@ license.workspace = true
 rovortex-users.workspace = true
 rovortex-common.workspace = true
 rovortex-monitor.workspace = true
+rovortex-remote-config.workspace = true
 storage_pg = { path = "../storage_pg" }
 infra_mail = { path = "../infra_mail" }
 

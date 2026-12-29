@@ -1,6 +1,7 @@
 //! 路由装配：只做协议适配，业务全部委托给 users 模块。
 
 pub mod account;
+pub mod app_link;
 pub mod admin;
 pub mod admin_logs;
 pub mod admin_web;
@@ -17,6 +18,8 @@ pub mod metrics;
 pub mod metrics_admin;
 pub mod oauth;
 pub mod password_reset;
+pub mod public_config;
+pub mod remote_config;
 pub mod session;
 pub mod signup;
 pub mod users;
@@ -84,6 +87,14 @@ pub fn router(state: AppState) -> Router {
             get(config::get_config).put(config::update_config),
         )
         .route("/api/admin/config/restart", post(config::restart_container))
+        .route(
+            "/api/admin/remote-config",
+            get(remote_config::list).post(remote_config::create),
+        )
+        .route(
+            "/api/admin/remote-config/{key}",
+            axum::routing::put(remote_config::update).delete(remote_config::remove),
+        )
         .route("/api/admin/jobs", get(jobs::list_jobs))
         .route("/api/admin/jobs/{name}/enabled", put(jobs::set_enabled))
         .route("/api/admin/jobs/{name}/interval", put(jobs::set_interval))
@@ -100,6 +111,10 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics::handler))
         // 崩溃上报（rustkv 遗言接收端，公开匿名可报）
         .route("/api/crash", post(crash::report))
+        .route("/link/{purpose}", get(app_link::relay))
+        // 远程配置下发（匿名只读：304 协商 + SSE 变更通知，只推 revision）
+        .route("/api/config", get(public_config::get_config))
+        .route("/api/config/stream", get(public_config::stream_config))
         // admin SPA（rust-embed；未构建 dist 时 503）
         .route("/admin", get(admin_web::admin_root))
         .route("/admin/", get(admin_web::admin_index))

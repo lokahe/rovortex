@@ -417,18 +417,20 @@ pub(crate) mod email_creds {
         ))
     }
 
-    /// App deep link 段（开关开且 scheme 非空时 Some）。
+    /// App 段（开关开且 scheme 非空时 Some）。
+    ///
+    /// 链接发 https 中转页而非裸 scheme：邮箱 HTML sanitizer 只放行 http/https，
+    /// 自定义 scheme 的 href 会被替换成 javascript:void(0)。中转页
+    /// （gateway GET /link/{purpose}）再跳 `{scheme}://{purpose}?code=...` 唤起 App。
     pub(super) fn app_link_block(
         channels: &EmailChannels,
-        path: &str,
+        relay_url: &str,
         label: &str,
     ) -> Option<String> {
-        let scheme = channels.app_link_scheme.as_deref().unwrap_or("");
         channels.app_link_ready().then(|| format!(
             r#"  <p style="color:#555">在手机上点击下面的链接，直接打开应用{label}：</p>
-  <p><a href="{scheme}://{path}" style="display:inline-block;padding:10px 20px;background:#0ea5e9;color:#fff;text-decoration:none;border-radius:6px">打开 App{label}</a></p>"#,
-            scheme = scheme,
-            path = path,
+  <p><a href="{relay_url}" style="display:inline-block;padding:10px 20px;background:#0ea5e9;color:#fff;text-decoration:none;border-radius:6px">打开 App{label}</a></p>"#,
+            relay_url = relay_url,
             label = label
         ))
     }

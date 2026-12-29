@@ -2782,7 +2782,7 @@ async fn signup_email_renders_all_channels_when_configured() {
         "pc link rendered"
     );
     assert!(
-        html.contains(r#"href="rovortex://signup""#),
+        html.contains(r#"href="http://localhost:8080/link/signup?code="#),
         "deep link rendered"
     );
 }
@@ -2825,7 +2825,7 @@ async fn signup_email_respects_channel_off_switches() {
     let html = sent.sent.lock().unwrap()[0].2.clone();
     assert!(!html.contains("letter-spacing:8px"), "code off");
     assert!(!html.contains("/api/auth/signup/confirm"), "pc link off");
-    assert!(html.contains(r#"href="rovortex://signup""#), "dp on");
+    assert!(html.contains(r#"href="http://localhost:8080/link/signup?code="#), "dp on");
 }
 
 #[tokio::test]
@@ -2862,7 +2862,7 @@ async fn password_reset_email_renders_deep_link_when_configured() {
     let html = sent.sent.lock().unwrap()[0].2.clone();
     assert!(html.contains("letter-spacing:8px"), "reset code rendered");
     assert!(
-        html.contains("rovortex://password-reset"),
+        html.contains("http://localhost:8080/link/password-reset?code="),
         "reset dp rendered"
     );
 }
@@ -3431,7 +3431,7 @@ async fn entry_email_platform_matrix() {
     };
     assert!(html.contains("letter-spacing:8px"), "app: code rendered");
     assert!(
-        html.contains(r#"rovortex://entry?code="#),
+        html.contains(r#"http://localhost:8080/link/entry?code="#),
         "app: dp rendered"
     );
     assert!(!html.contains("/api/auth/entry"), "app: no pc link");
@@ -3451,7 +3451,7 @@ async fn entry_email_platform_matrix() {
         m[1].2.clone()
     };
     assert!(
-        html.contains(r#"rovortex://entry?code="#),
+        html.contains(r#"http://localhost:8080/link/entry?code="#),
         "android: dp rendered"
     );
 

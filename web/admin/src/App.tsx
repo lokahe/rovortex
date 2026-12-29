@@ -8,6 +8,7 @@ import {
   LogoutOutlined,
   ScheduleOutlined,
   SettingOutlined,
+  CloudDownloadOutlined,
   TeamOutlined,
 } from '@ant-design/icons'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
@@ -17,6 +18,7 @@ import DbPage from './pages/DbPage'
 import JobsPage from './pages/JobsPage'
 import LoginPage from './pages/LoginPage'
 import LogsPage from './pages/LogsPage'
+import RemoteConfigPage from './pages/RemoteConfigPage'
 import SettingsPage from './pages/SettingsPage'
 import UsersPage from './pages/UsersPage'
 import { useTheme } from './theme'
@@ -38,6 +40,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     : loc.pathname.startsWith('/logs') ? ['logs']
     : loc.pathname.startsWith('/jobs') ? ['jobs']
     : loc.pathname.startsWith('/crash') ? ['crash']
+    : loc.pathname.startsWith('/remote-config') ? ['remote-config']
     : loc.pathname.startsWith('/settings') ? ['settings']
     : loc.pathname.startsWith('/login') ? []
     : ['dashboard']
@@ -76,6 +79,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             { key: 'logs', icon: <FileTextOutlined />, label: '日志' },
             { key: 'jobs', icon: <ScheduleOutlined />, label: '定时任务' },
             { key: 'db', icon: <DatabaseOutlined />, label: '数据库' },
+            { key: 'remote-config', icon: <CloudDownloadOutlined />, label: '远程配置' },
             { key: 'settings', icon: <SettingOutlined />, label: '服务配置' },
           ]}
           onClick={({ key }) => nav(key === 'dashboard' ? '/' : `/${key}`)}
@@ -177,6 +181,16 @@ export default function App() {
           <RequireAuth>
             <Shell>
               <JobsPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/remote-config"
+        element={
+          <RequireAuth>
+            <Shell>
+              <RemoteConfigPage />
             </Shell>
           </RequireAuth>
         }

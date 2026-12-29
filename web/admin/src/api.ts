@@ -284,4 +284,45 @@ export const adminApi = {
     api
       .get<Record<string, unknown>>(`/api/admin/crash-reports/${id}`)
       .then((r) => r.data),
+
+  // ---- 远程配置（即时生效；与服务配置 /api/admin/config 完全独立）----
+
+  remoteConfigs: () =>
+    api
+      .get<{ revision: number; items: RemoteConfigItem[] }>('/api/admin/remote-config')
+      .then((r) => r.data),
+
+  createRemoteConfig: (body: RemoteConfigWrite & { key: string }) =>
+    api
+      .post<{ revision: number }>('/api/admin/remote-config', body)
+      .then((r) => r.data),
+
+  updateRemoteConfig: (key: string, body: RemoteConfigWrite) =>
+    api
+      .put<{ revision: number }>(`/api/admin/remote-config/${encodeURIComponent(key)}`, body)
+      .then((r) => r.data),
+
+  deleteRemoteConfig: (key: string) =>
+    api.delete(`/api/admin/remote-config/${encodeURIComponent(key)}`).then((r) => r.data),
+}
+
+export interface RemoteConfigItem {
+  key: string
+  value: string
+  value_type: 'string' | 'int' | 'bool' | 'json'
+  platform: string
+  group_name: string
+  description: string
+  enabled: boolean
+  updated_by: string
+  updated_at: string
+}
+
+export interface RemoteConfigWrite {
+  value: string
+  value_type: string
+  platform: string
+  group_name: string
+  description: string
+  enabled: boolean
 }
