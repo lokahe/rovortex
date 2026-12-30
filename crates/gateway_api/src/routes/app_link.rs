@@ -48,7 +48,7 @@ pub async fn relay(
 }
 
 fn relay_page(deep_link: Option<&str>) -> String {
-    // purpose 已白名单、code 已限字母数字，可安全拼进 JS 字符串与 meta refresh。
+    // purpose 已白名单、code 已限字母数字，可安全拼进 JS 字符串、href 与 meta refresh。
     let script = deep_link.map(|link| {
         format!(
             r#"  <script>
@@ -57,8 +57,15 @@ fn relay_page(deep_link: Option<&str>) -> String {
   <meta http-equiv="refresh" content="2;url={link}">"#
         )
     });
+    // 自动跳转（location.replace/meta refresh）是非手势导航，Chrome 会拦外部 scheme；
+    // 用户点按的 <a href> 是手势触发，必定放行——按钮才是可靠通道。
+    let button = deep_link.map(|link| {
+        format!(
+            r#"  <p><a href="{link}" style="display:inline-block;padding:12px 36px;background:#4f46e5;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;font-size:16px">打开 App</a></p>"#
+        )
+    });
     let hint = if deep_link.is_some() {
-        "如果没有自动跳转，请打开 App 并输入邮件中的验证码。"
+        "点击下方按钮打开 App（自动跳转仅部分浏览器支持）；或打开 App 输入邮件中的验证码。"
     } else {
         "请打开 App，输入邮件中的验证码继续。"
     };
@@ -75,11 +82,13 @@ fn relay_page(deep_link: Option<&str>) -> String {
   <div style="max-width:480px;margin:80px auto;text-align:center;padding:0 16px">
     <h2 style="color:#4f46e5">正在打开 Rovortex…</h2>
     <p style="color:#555">{hint}</p>
+{button}
     <p style="color:#999;font-size:13px">链接仅用于唤起应用，请勿泄露给他人。</p>
   </div>
 </body>
 </html>"#,
         script = script.unwrap_or_default(),
+        button = button.unwrap_or_default(),
         hint = hint,
     )
 }
@@ -117,6 +126,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains(r#"location.replace("rovortex://signup?code=123456")"#));
         assert!(html.contains(r#"url=rovortex://signup?code=123456"#), "meta fallback");
+        // 手势按钮：<a href> 才是 Chrome 放行外部 scheme 的可靠通道
+        assert!(html.contains(r#"<a href="rovortex://signup?code=123456""#), "gesture button");
     }
 
     #[tokio::test]
