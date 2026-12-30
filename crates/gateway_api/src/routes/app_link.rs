@@ -42,14 +42,23 @@ pub async fn relay(
         .map(str::to_string)
     else {
         // dp 未配置（本地开发等）：仍返回引导页，不尝试跳转。
-        return Html(relay_page(None)).into_response();
+        return Html(relay_page(None, None)).into_response();
     };
-    Html(relay_page(Some(&format!("{scheme}://{purpose}?code={code}")))).into_response()
+    // 自动跳转用裸 scheme；按钮优先 intent://——邮件 App 的内置 WebView
+    // （Gmail 等）不响应裸 custom scheme，只有 intent:// 两边通吃。
+    let deep_link = format!("{scheme}://{purpose}?code={code}");
+    let open_link = state
+        .app_link_package
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .map(|pkg| format!("intent://{purpose}?code={code}#Intent;scheme={scheme};package={pkg};end"))
+        .unwrap_or_else(|| deep_link.clone());
+    Html(relay_page(Some(&deep_link), Some(&open_link))).into_response()
 }
 
-fn relay_page(deep_link: Option<&str>) -> String {
+fn relay_page(auto_link: Option<&str>, open_link: Option<&str>) -> String {
     // purpose 已白名单、code 已限字母数字，可安全拼进 JS 字符串、href 与 meta refresh。
-    let script = deep_link.map(|link| {
+    let script = auto_link.map(|link| {
         format!(
             r#"  <script>
     setTimeout(function () {{ location.replace("{link}"); }}, 300);
@@ -59,12 +68,12 @@ fn relay_page(deep_link: Option<&str>) -> String {
     });
     // 自动跳转（location.replace/meta refresh）是非手势导航，Chrome 会拦外部 scheme；
     // 用户点按的 <a href> 是手势触发，必定放行——按钮才是可靠通道。
-    let button = deep_link.map(|link| {
+    let button = open_link.map(|link| {
         format!(
             r#"  <p><a href="{link}" style="display:inline-block;padding:12px 36px;background:#4f46e5;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;font-size:16px">打开 App</a></p>"#
         )
     });
-    let hint = if deep_link.is_some() {
+    let hint = if open_link.is_some() {
         "点击下方按钮打开 App（自动跳转仅部分浏览器支持）；或打开 App 输入邮件中的验证码。"
     } else {
         "请打开 App，输入邮件中的验证码继续。"
@@ -103,13 +112,22 @@ mod tests {
     use tower::ServiceExt;
 
     fn router(scheme: Option<&str>) -> Router {
+        router_with_package(scheme, None)
+    }
+
+    fn router_with_package(scheme: Option<&str>, package: Option<&str>) -> Router {
         let mut state = AppState::for_guard_test_stub_users();
         state.app_link_scheme = scheme.map(str::to_string);
+        state.app_link_package = package.map(str::to_string);
         Router::new().route("/link/{purpose}", get(relay)).with_state(state)
     }
 
-    async fn get_html(scheme: Option<&str>, path: &str) -> (StatusCode, String) {
-        let resp = router(scheme)
+    async fn get_html_with(
+        scheme: Option<&str>,
+        package: Option<&str>,
+        path: &str,
+    ) -> (StatusCode, String) {
+        let resp = router_with_package(scheme, package)
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap();
@@ -120,6 +138,10 @@ mod tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
+    async fn get_html(scheme: Option<&str>, path: &str) -> (StatusCode, String) {
+        get_html_with(scheme, None, path).await
+    }
+
     #[tokio::test]
     async fn redirects_to_configured_scheme() {
         let (status, html) = get_html(Some("rovortex"), "/link/signup?code=123456").await;
@@ -128,6 +150,22 @@ mod tests {
         assert!(html.contains(r#"url=rovortex://signup?code=123456"#), "meta fallback");
         // 手势按钮：<a href> 才是 Chrome 放行外部 scheme 的可靠通道
         assert!(html.contains(r#"<a href="rovortex://signup?code=123456""#), "gesture button");
+    }
+
+    #[tokio::test]
+    async fn package_configured_uses_intent_link() {
+        // 按钮 intent://（Chrome 与邮件内置 WebView 都认）；自动跳转仍裸 scheme。
+        let (status, html) = get_html_with(
+            Some("rovortex"),
+            Some("com.lokahe.androidmvvm"),
+            "/link/signup?code=123456",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains(
+            r#"<a href="intent://signup?code=123456#Intent;scheme=rovortex;package=com.lokahe.androidmvvm;end""#
+        ));
+        assert!(html.contains(r#"location.replace("rovortex://signup?code=123456")"#));
     }
 
     #[tokio::test]

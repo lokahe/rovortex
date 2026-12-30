@@ -2768,6 +2768,7 @@ async fn signup_email_renders_all_channels_when_configured() {
             pc_link: true,
             app_link: true,
             app_link_scheme: Some("rovortex".into()),
+            app_link_package: None,
         },
     );
     svc.request_signup("wanda@example.com", "9.9.9.9")
@@ -2797,6 +2798,7 @@ async fn signup_email_app_link_requires_scheme() {
             pc_link: true,
             app_link: true,
             app_link_scheme: None,
+            app_link_package: None,
         },
     );
     svc.request_signup("xavier@example.com", "9.9.9.9")
@@ -2817,6 +2819,7 @@ async fn signup_email_respects_channel_off_switches() {
             pc_link: false,
             app_link: true,
             app_link_scheme: Some("rovortex".into()),
+            app_link_package: None,
         },
     );
     svc.request_signup("yosef@example.com", "9.9.9.9")
@@ -2837,6 +2840,7 @@ async fn password_reset_email_renders_deep_link_when_configured() {
             pc_link: true,
             app_link: true,
             app_link_scheme: Some("rovortex".into()),
+            app_link_package: None,
         },
     );
     // 注册（legacy register 未 verified）→ 补 verified → 走重置
@@ -2876,6 +2880,7 @@ fn entry_channels() -> crate::service::EmailChannels {
         pc_link: true,
         app_link: true,
         app_link_scheme: Some("rovortex".into()),
+        app_link_package: None,
     }
 }
 
@@ -3483,6 +3488,7 @@ async fn entry_email_global_switches_still_cap_platforms() {
             pc_link: false,
             app_link: false,
             app_link_scheme: None,
+            app_link_package: None,
         },
     );
     svc.request_email_entry(

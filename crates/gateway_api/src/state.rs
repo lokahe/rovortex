@@ -148,6 +148,8 @@ pub struct AppState {
     pub config_sse_limiter: Arc<crate::routes::public_config::SseConcurrencyLimiter>,
     /// App 深链 scheme（EMAIL_APP_LINK_SCHEME，如 "rovortex"）；None/空 = /link 中转页不跳转。
     pub app_link_scheme: Option<String>,
+    /// App 包名（EMAIL_APP_LINK_PACKAGE）；配置后中转页按钮走 intent:// 唤起。
+    pub app_link_package: Option<String>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
     pub db_pool: Option<PgPool>,
 }
@@ -187,6 +189,7 @@ impl AppState {
             remote_config: Arc::new(rovortex_remote_config::RemoteConfigService::in_memory_for_test()),
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
+            app_link_package: None,
             db_pool: None,
         }
     }
@@ -235,6 +238,7 @@ impl AppState {
             remote_config: Arc::new(rovortex_remote_config::RemoteConfigService::in_memory_for_test()),
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
+            app_link_package: None,
             db_pool: None,
         }
     }
@@ -355,6 +359,7 @@ impl AppState {
             remote_config,
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: config.users.email_channels.app_link_scheme.clone(),
+            app_link_package: config.users.email_channels.app_link_package.clone(),
             db_pool: Some(pool.clone()),
         }
     }

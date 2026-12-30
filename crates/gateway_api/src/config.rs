@@ -108,6 +108,10 @@ fn email_channels_config() -> rovortex_users::EmailChannels {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let app_link_package = std::env::var("EMAIL_APP_LINK_PACKAGE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     // 全关兜底：邮件不能是空壳，至少保留验证码。
     let (code, pc_link) = if !code && !pc_link && !app_link {
         (true, pc_link)
@@ -119,6 +123,7 @@ fn email_channels_config() -> rovortex_users::EmailChannels {
         pc_link,
         app_link,
         app_link_scheme,
+        app_link_package,
     }
 }
 

@@ -53,6 +53,7 @@ services:
       EMAIL_CHANNEL_PC_LINK: ${EMAIL_CHANNEL_PC_LINK:-}
       EMAIL_CHANNEL_APP_LINK: ${EMAIL_CHANNEL_APP_LINK:-}
       EMAIL_APP_LINK_SCHEME: ${EMAIL_APP_LINK_SCHEME:-}
+      EMAIL_APP_LINK_PACKAGE: ${EMAIL_APP_LINK_PACKAGE:-}
       RUST_LOG: info
     ports:
       # 仅绑 loopback（issue #16）：公网只走 Caddy TLS 入口（8443），
