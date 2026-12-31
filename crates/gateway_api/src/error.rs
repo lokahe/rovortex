@@ -3,13 +3,15 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use rovortex_community::CommunityError;
 use rovortex_users::UserError;
 use serde_json::json;
 
-/// 统一错误：领域错误（UserError 映射）+ HTTP 协议层错误（OAuth 流程等）。
+/// 统一错误：领域错误（UserError / CommunityError 映射）+ HTTP 协议层错误。
 #[derive(Debug)]
 pub enum ApiError {
     Domain(UserError),
+    Community(CommunityError),
     /// OAuth / 协议层错误：直接指定状态码与错误码。
     Http(StatusCode, &'static str, String),
 }
@@ -17,6 +19,12 @@ pub enum ApiError {
 impl From<UserError> for ApiError {
     fn from(e: UserError) -> Self {
         Self::Domain(e)
+    }
+}
+
+impl From<CommunityError> for ApiError {
+    fn from(e: CommunityError) -> Self {
+        Self::Community(e)
     }
 }
 
@@ -50,6 +58,34 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message) = match self {
             ApiError::Http(status, code, message) => (status, code, message),
+            ApiError::Community(e) => {
+                let (status, code) = match &e {
+                    CommunityError::PostNotFound | CommunityError::ReplyNotFound => {
+                        (StatusCode::NOT_FOUND, "not_found")
+                    }
+                    CommunityError::NotAuthor => (StatusCode::FORBIDDEN, "not_author"),
+                    CommunityError::Forbidden | CommunityError::SelfFollow => {
+                        (StatusCode::FORBIDDEN, "forbidden")
+                    }
+                    CommunityError::InvalidContent(_)
+                    | CommunityError::InvalidMedia(_)
+                    | CommunityError::ReplyTargetMismatch => {
+                        (StatusCode::BAD_REQUEST, "invalid_request")
+                    }
+                    CommunityError::RateLimited(_) => {
+                        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+                    }
+                    CommunityError::Storage(_) => {
+                        (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+                    }
+                };
+                if status == StatusCode::INTERNAL_SERVER_ERROR {
+                    tracing::error!(code, error = %e, "community storage failure");
+                } else {
+                    tracing::debug!(code, error = %e, "community request rejected");
+                }
+                (status, code, e.to_string())
+            }
             ApiError::Domain(e) => {
                 let (status, code) = match &e {
                     UserError::UsernameTaken(_) | UserError::EmailTaken(_) => {

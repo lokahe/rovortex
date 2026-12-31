@@ -46,6 +46,10 @@ pub struct EmailChannels {
     pub app_link: bool,
     /// App deep link scheme（如 "rovortex"）；None/空 = 不渲染 dp 段。
     pub app_link_scheme: Option<String>,
+    /// App 包名（如 "com.lokahe.androidmvvm"）；配置后 /link 中转页按钮用
+    /// intent:// 唤起——邮件 App 内置 WebView 不响应裸 custom scheme，
+    /// 只有 intent:// 两边通吃（Chrome + Gmail 等内置浏览器）。
+    pub app_link_package: Option<String>,
 }
 
 impl Default for EmailChannels {
@@ -56,6 +60,7 @@ impl Default for EmailChannels {
             pc_link: true,
             app_link: false,
             app_link_scheme: None,
+            app_link_package: None,
         }
     }
 }
@@ -83,6 +88,7 @@ impl EmailChannels {
                 pc_link: false,
                 app_link: self.app_link,
                 app_link_scheme: self.app_link_scheme.clone(),
+                app_link_package: self.app_link_package.clone(),
             }
         } else {
             EmailChannels {
@@ -90,6 +96,7 @@ impl EmailChannels {
                 pc_link: self.pc_link,
                 app_link: false,
                 app_link_scheme: None,
+                app_link_package: None,
             }
         }
     }

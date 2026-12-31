@@ -14,9 +14,11 @@
 pub mod audit;
 pub mod login_guard;
 pub mod mail;
+pub mod rate_limit;
 pub mod settings;
 
 pub use audit::{AuditAction, AuditEntry, AuditError, AuditRepository, NewAuditLog};
 pub use login_guard::{LoginGuard, LoginGuardError, guard_key};
 pub use mail::{MailError, MailSender};
+pub use rate_limit::{RateLimiter, RateLimitConfig};
 pub use settings::{AppSettings, SettingsError, SettingsStore};

@@ -89,6 +89,10 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
     ("EMAIL_CHANNEL_PC_LINK", "验证邮件含网页链接：1 开 0 关"),
     ("EMAIL_CHANNEL_APP_LINK", "验证邮件含 App 深链：1 开 0 关"),
     ("EMAIL_APP_LINK_SCHEME", "App 深链 scheme（如 rovortex）"),
+    (
+        "EMAIL_APP_LINK_PACKAGE",
+        "App 包名（intent:// 唤起用，如 com.lokahe.androidmvvm）",
+    ),
 ];
 
 /// 配置分组：key → (组名, 组内排序)。前端按此渲染分组 Tabs；
@@ -108,6 +112,7 @@ pub const KEY_GROUPS: &[(&str, &str)] = &[
     ("EMAIL_CHANNEL_PC_LINK", "邮件"),
     ("EMAIL_CHANNEL_APP_LINK", "邮件"),
     ("EMAIL_APP_LINK_SCHEME", "邮件"),
+    ("EMAIL_APP_LINK_PACKAGE", "邮件"),
     ("ROVORTEX_MAIL_MIN_INTERVAL_SECS", "邮件"),
     ("ROVORTEX_MAIL_HOURLY_LIMIT", "邮件"),
     ("ROVORTEX_MAIL_HOURLY_WINDOW_SECS", "邮件"),
@@ -186,6 +191,7 @@ const WIRED_KEYS: &[&str] = &[
     "EMAIL_CHANNEL_PC_LINK",
     "EMAIL_CHANNEL_APP_LINK",
     "EMAIL_APP_LINK_SCHEME",
+    "EMAIL_APP_LINK_PACKAGE",
 ];
 
 /// .env 在容器内的挂载路径；本地测试可用 ROVORTEX_ENV_FILE 覆盖。

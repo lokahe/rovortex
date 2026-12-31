@@ -19,6 +19,10 @@ pub const DEFAULT_LOGIN_LOCK_WINDOW: Duration = Duration::from_secs(15 * 60);
 pub const DEFAULT_MAIL_MIN_INTERVAL: Duration = Duration::from_secs(60);
 pub const DEFAULT_MAIL_HOURLY_LIMIT: usize = 5;
 pub const DEFAULT_MAIL_HOURLY_WINDOW: Duration = Duration::from_secs(3600);
+pub const DEFAULT_POST_MIN_INTERVAL: Duration = Duration::from_secs(30);
+pub const DEFAULT_POST_HOURLY_LIMIT: usize = 10;
+pub const DEFAULT_REPLY_MIN_INTERVAL: Duration = Duration::from_secs(5);
+pub const DEFAULT_REPLY_HOURLY_LIMIT: usize = 60;
 pub const DEFAULT_LOG_BUFFER_CAPACITY: usize = 1000;
 pub const DEFAULT_REFRESH_TTL_DAYS: i64 = 30;
 pub const DEFAULT_EMAIL_VERIFICATION_TTL_MINS: i64 = 5;
@@ -54,6 +58,27 @@ pub fn mail_rate_limit_config() -> MailRateLimitConfig {
         hourly_window: env_parse::<u64>("ROVORTEX_MAIL_HOURLY_WINDOW_SECS")
             .map(Duration::from_secs)
             .unwrap_or(DEFAULT_MAIL_HOURLY_WINDOW),
+    }
+}
+
+/// 社区发帖/回帖限流（与 mail 同构：min_interval + 滑窗每小时上限）。
+pub fn community_config() -> rovortex_community::CommunityConfig {
+    let rate = |prefix: &str, default_min: Duration, default_hourly: usize| {
+        rovortex_common::RateLimitConfig {
+            min_interval: env_parse::<u64>(&format!("{prefix}_MIN_INTERVAL_SECS"))
+                .map(Duration::from_secs)
+                .unwrap_or(default_min),
+            hourly_limit: env_parse(&format!("{prefix}_HOURLY_LIMIT"))
+                .filter(|&n| n > 0)
+                .unwrap_or(default_hourly),
+            hourly_window: env_parse::<u64>(&format!("{prefix}_HOURLY_WINDOW_SECS"))
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::from_secs(3600)),
+        }
+    };
+    rovortex_community::CommunityConfig {
+        post_limit: rate("ROVORTEX_POST", DEFAULT_POST_MIN_INTERVAL, DEFAULT_POST_HOURLY_LIMIT),
+        reply_limit: rate("ROVORTEX_REPLY", DEFAULT_REPLY_MIN_INTERVAL, DEFAULT_REPLY_HOURLY_LIMIT),
     }
 }
 
@@ -108,6 +133,10 @@ fn email_channels_config() -> rovortex_users::EmailChannels {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let app_link_package = std::env::var("EMAIL_APP_LINK_PACKAGE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     // 全关兜底：邮件不能是空壳，至少保留验证码。
     let (code, pc_link) = if !code && !pc_link && !app_link {
         (true, pc_link)
@@ -119,6 +148,7 @@ fn email_channels_config() -> rovortex_users::EmailChannels {
         pc_link,
         app_link,
         app_link_scheme,
+        app_link_package,
     }
 }
 

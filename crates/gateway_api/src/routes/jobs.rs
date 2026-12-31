@@ -219,6 +219,7 @@ pub async fn run_now(
         users: state.users.clone(),
         settings: state.settings.clone(),
         audit: state.audit.clone(),
+        community: state.community.clone(),
     };
     let run = job.run_once(ctx).await;
     let _ = state

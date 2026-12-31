@@ -1,6 +1,7 @@
 //! PostgreSQL 持久化实现：`rovortex-users` 的仓储契约落地版本。
 
 pub mod audit;
+pub mod community;
 pub mod crash_reports;
 pub mod db_browse;
 pub mod email_verifications;
@@ -11,6 +12,7 @@ pub mod repository;
 pub mod settings;
 
 pub use audit::PgAuditRepository;
+pub use community::PgCommunityStore;
 pub use crash_reports::PgCrashReportRepository;
 pub use db_browse::PgDbBrowser;
 pub use email_verifications::PgEmailVerificationRepository;

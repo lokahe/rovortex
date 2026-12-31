@@ -1554,6 +1554,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rovortex-community"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rovortex-common",
+ "serde",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rovortex-gateway-api"
 version = "0.1.0"
 dependencies = [
@@ -1567,6 +1580,7 @@ dependencies = [
  "rand_core 0.6.4",
  "reqwest",
  "rovortex-common",
+ "rovortex-community",
  "rovortex-monitor",
  "rovortex-remote-config",
  "rovortex-users",
@@ -2177,6 +2191,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rovortex-common",
+ "rovortex-community",
  "rovortex-monitor",
  "rovortex-remote-config",
  "rovortex-users",

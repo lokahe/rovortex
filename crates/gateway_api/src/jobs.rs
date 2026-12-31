@@ -29,6 +29,7 @@ pub struct JobCtx {
     pub users: Arc<UserService>,
     pub settings: Arc<AppSettings>,
     pub audit: Arc<dyn AuditRepository>,
+    pub community: Arc<rovortex_community::CommunityService>,
 }
 
 type JobFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
@@ -225,6 +226,12 @@ fn defs() -> Vec<JobDef> {
                         .await
                         .map_err(|e| e.to_string())?;
                     if n > 0 {
+                        // CASCADE 删行绕过了社区计数事务 → 事后重算对齐
+                        if let Err(e) = ctx.community.recompute_counters().await {
+                            return Err(format!(
+                                "purged {n} accounts but community counter recompute failed: {e}"
+                            ));
+                        }
                         let _ = ctx
                             .audit
                             .append(rovortex_common::NewAuditLog {
