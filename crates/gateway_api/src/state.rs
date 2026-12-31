@@ -9,9 +9,9 @@ use infra_mail::ResendSender;
 use rovortex_users::{AdminService, DbBrowser, TokenSigner, UserService, UserServiceConfig};
 use sqlx::PgPool;
 use storage_pg::{
-    PgAuditRepository, PgCrashReportRepository, PgDbBrowser, PgEmailVerificationRepository,
-    PgOauthIdentityRepository, PgRefreshTokenRepository, PgRemoteConfigStore, PgSettingsStore,
-    PgUserRepository,
+    PgAuditRepository, PgCommunityStore, PgCrashReportRepository, PgDbBrowser,
+    PgEmailVerificationRepository, PgOauthIdentityRepository, PgRefreshTokenRepository,
+    PgRemoteConfigStore, PgSettingsStore, PgUserRepository,
 };
 
 use crate::rate_limit::InMemoryLoginGuard;
@@ -150,6 +150,8 @@ pub struct AppState {
     pub app_link_scheme: Option<String>,
     /// App 包名（EMAIL_APP_LINK_PACKAGE）；配置后中转页按钮走 intent:// 唤起。
     pub app_link_package: Option<String>,
+    /// 社区业务（帖子/回帖/互动/社交；storage_pg 持久化）。
+    pub community: Arc<rovortex_community::CommunityService>,
     /// 就绪探针用：DB 连接池。None = 测试构造（/ready 报 not ready）。
     pub db_pool: Option<PgPool>,
 }
@@ -190,6 +192,7 @@ impl AppState {
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
             app_link_package: None,
+            community: Arc::new(rovortex_community::CommunityService::for_test()),
             db_pool: None,
         }
     }
@@ -239,6 +242,7 @@ impl AppState {
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: None,
             app_link_package: None,
+            community: Arc::new(rovortex_community::CommunityService::for_test()),
             db_pool: None,
         }
     }
@@ -300,10 +304,24 @@ impl AppState {
         };
 
         // 定时任务：注册句柄 + 启动循环（开关/interval 从 settings 加载）。
+        let community = {
+            // 同一个连接池实现全部社区契约（含 @ 用户名解析）
+            let store = Arc::new(PgCommunityStore::from_pool(pool.clone()));
+            Arc::new(rovortex_community::CommunityService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store,
+                crate::config::community_config(),
+            ))
+        };
         let jobs = Arc::new(crate::jobs::spawn_all(crate::jobs::JobCtx {
             users: users_service.clone(),
             settings: settings.clone(),
             audit: audit_repo.clone(),
+            community: community.clone(),
         }));
 
         // 远程配置：load_all 回填快照（迁移 0014 建表；SSE 广播只推 revision）。
@@ -360,6 +378,7 @@ impl AppState {
             config_sse_limiter: Arc::new(crate::routes::public_config::SseConcurrencyLimiter::new(5)),
             app_link_scheme: config.users.email_channels.app_link_scheme.clone(),
             app_link_package: config.users.email_channels.app_link_package.clone(),
+            community,
             db_pool: Some(pool.clone()),
         }
     }

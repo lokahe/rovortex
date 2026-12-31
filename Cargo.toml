@@ -5,6 +5,7 @@ members = [
     "crates/users",
     "crates/monitor",
     "crates/remote_config",
+    "crates/community",
     "crates/gateway_api",
     "crates/storage_pg",
     "crates/infra_mail",
@@ -21,6 +22,7 @@ rovortex-users = { path = "crates/users" }
 rovortex-common = { path = "crates/common" }
 rovortex-monitor = { path = "crates/monitor" }
 rovortex-remote-config = { path = "crates/remote_config" }
+rovortex-community = { path = "crates/community" }
 
 # ---- Web 框架与运行时 ----
 axum = "0.8"

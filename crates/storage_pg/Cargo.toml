@@ -8,6 +8,7 @@ rovortex-users = { path = "../users" }
 rovortex-common = { path = "../common" }
 rovortex-monitor = { path = "../monitor" }
 rovortex-remote-config = { path = "../remote_config" }
+rovortex-community = { path = "../community" }
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 sqlx = { version = "0.8", features = [

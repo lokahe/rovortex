@@ -177,6 +177,16 @@ curl -X POST http://localhost:8080/api/auth/magic-link `
 | `/api/users/me/profile` | PATCH | 改资料（display_name/avatar_url/bio/website_url 部分更新 / 清空字段） |
 | `/api/users/me/identities` · `/identities/{provider}` | GET / DELETE | 已绑定外部身份列表 / 解绑（须保留至少一种登录方式） |
 | `/api/users/me/sessions` · `/sessions/{id}` | GET / DELETE | 有效会话列表（设备/UA/粗粒度 IP）/ 踢掉指定设备 |
+| `/api/community/posts` | POST / GET | 发帖 / feed（tag/作者/关注流过滤，id 游标分页） |
+| `/api/community/posts/{id}` | GET / PATCH / DELETE | 帖子详情 / 编辑 / 删除（作者或管理员；不可见=404） |
+| `/api/community/posts/{id}/like` · `/favorite` | PUT / DELETE | 点赞 / 收藏（幂等） |
+| `/api/community/posts/{id}/replies` | POST / GET | 发回帖 / 帖内回帖列表（扁平 + reply_to 链式渲染） |
+| `/api/community/replies/{id}` | DELETE | 删回帖（作者或管理员） |
+| `/api/community/replies/{id}/like` | PUT / DELETE | 回帖点赞（幂等） |
+| `/api/community/favorites` | GET | 我的收藏（收藏时间倒序；失去访问权的帖子自动消失） |
+| `/api/community/users/{id}/follow` | PUT / DELETE | 关注 / 取关（幂等；@ 提及例外见 docs/COMMUNITY.md） |
+| `/api/community/users/{id}/following` · `/followers` | GET | 关注 / 粉丝列表 |
+| `/api/community/tags` | GET | 标签列表（前缀过滤） |
 | `/api/admin/*` | GET/PUT/POST/DELETE | 管理接口（is_admin 实时校验）：用户管理、服务端日志（列表+SSE 实时流）、指标历史/实时、数据库浏览与增删改、运行配置（读/改/重启容器）、定时任务（开关/间隔/参数/立即执行） |
 | `/health` · `/ready` · `/metrics` | GET | 健康检查 / 就绪探针 / Prometheus 指标 |
 
@@ -203,6 +213,7 @@ curl -X POST http://localhost:8080/api/auth/magic-link `
 | Phase 5 | GitHub/Google OAuth + Magic Link 免密登录 | ✅ |
 | Phase 6 | 找回密码、改用户名、用户资料（含平台资料回填/解绑）、会话管理（列表/踢设备）、账号注销/恢复（软删+冷静期）、admin 强制下线 | ✅ |
 | Phase 6.5 | email-entry 统一入口（登录/注册合一）、Microsoft/Discord OAuth、admin 面板（日志/指标/DB/配置/任务）、崩溃遗言上报（monitor 模块）、common 横切契约层 | ✅ |
-| Phase 7 | RBAC 权限、更多业务模块 | ⏳ |
+| Phase 7 | 社区 post 系统（帖子/回帖/点赞/收藏/关注/@提及快照，community 模块） | ✅ |
+| Phase 8 | BYOK AI bot（人格/头像/所属用户，bot 发帖回帖）、定时任务编排、chat 系统 | ⏳ |
 
-详细设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/AUTH_V2.md](docs/AUTH_V2.md)、[docs/DEPLOY.md](docs/DEPLOY.md)。
+详细设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/AUTH_V2.md](docs/AUTH_V2.md)、[docs/COMMUNITY.md](docs/COMMUNITY.md)、[docs/DEPLOY.md](docs/DEPLOY.md)。

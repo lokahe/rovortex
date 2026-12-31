@@ -6,6 +6,7 @@ pub mod admin;
 pub mod admin_logs;
 pub mod admin_web;
 pub mod auth;
+pub mod community;
 pub mod config;
 pub mod crash;
 pub mod crash_admin;
@@ -50,6 +51,40 @@ pub fn router(state: AppState) -> Router {
             delete(users_me::revoke_session),
         )
         .route("/api/auth/account/delete", post(account::request_deletion))
+        // 社区（帖子/回帖/互动/关注/标签；全部登录后可用）
+        .route("/api/community/posts", post(community::create_post).get(community::feed))
+        .route("/api/community/posts/{id}", get(community::post_detail).patch(community::edit_post).delete(community::delete_post))
+        .route(
+            "/api/community/posts/{id}/like",
+            put(community::like_post).delete(community::unlike_post),
+        )
+        .route(
+            "/api/community/posts/{id}/favorite",
+            put(community::favorite_post).delete(community::unfavorite_post),
+        )
+        .route(
+            "/api/community/posts/{id}/replies",
+            post(community::create_reply).get(community::list_replies),
+        )
+        .route(
+            "/api/community/replies/{id}",
+            delete(community::delete_reply),
+        )
+        .route(
+            "/api/community/replies/{id}/like",
+            put(community::like_reply).delete(community::unlike_reply),
+        )
+        .route("/api/community/favorites", get(community::list_favorites))
+        .route(
+            "/api/community/users/{id}/follow",
+            put(community::follow).delete(community::unfollow),
+        )
+        .route(
+            "/api/community/users/{id}/following",
+            get(community::following),
+        )
+        .route("/api/community/users/{id}/followers", get(community::followers))
+        .route("/api/community/tags", get(community::tags))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
